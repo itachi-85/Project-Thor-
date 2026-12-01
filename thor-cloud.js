@@ -1,7 +1,7 @@
 "use strict";
 
 const ThorCloud = (() => {
-  let store, changed, onUnlocked, onLocked, scope, endpoint, publicKey, binding, authChannel;
+  let store, changed, onUnlocked, onLocked, canLock, scope, endpoint, publicKey, binding, authChannel;
   let timer, running = false, repeat = false, lockedView = false, delay = 1500;
   let localGeneration = 0;
   let message = "Cloud backup is off.";
@@ -169,7 +169,7 @@ const ThorCloud = (() => {
 
   async function mount(localStore, options) {
     store = localStore;
-    ({ scope, changed, onUnlocked, onLocked } = options);
+    ({ scope, changed, onUnlocked, onLocked, canLock } = options);
     const config = typeof THOR_SYNC_CONFIG === "undefined" ? {} : THOR_SYNC_CONFIG;
     if (config.url && /^sb_publishable_[A-Za-z0-9_-]+$/.test(config.publishableKey ?? "")) {
       let url;
@@ -185,8 +185,10 @@ const ThorCloud = (() => {
     }
     binding = await store.cloud.binding();
     lockedView = binding?.locked === true;
-    status(binding?.locked ? "Cloud account locked on this device." : enabled() ?
-      binding ? "Checking cloud backup…" : "Cloud backup is off. Sign in to enable it." : "Cloud backup is off.");
+    status(binding?.locked ? "Cloud account locked on this device." : binding ?
+      enabled() && binding.endpoint === endpoint ? "Checking cloud backup…" :
+        "Cloud backup is unavailable on this deployment. Saved records remain on this device." :
+      enabled() ? "Cloud backup is off. Sign in to enable it." : "Cloud backup is off.");
     if (typeof BroadcastChannel !== "undefined") {
       authChannel = new BroadcastChannel("thor-cloud-auth");
       authChannel.onmessage = () => void checkBinding();
@@ -252,6 +254,10 @@ const ThorCloud = (() => {
   }
 
   async function signOut() {
+    if (!canLock()) {
+      status("Finish or export the edits still being saved before locking this device.");
+      return;
+    }
     if (!confirm("Lock this account’s records on this device? Committed pending edits remain here for the same account.")) return;
     const active = await store.cloud.binding();
     await store.cloud.lock();
@@ -265,7 +271,7 @@ const ThorCloud = (() => {
   }
 
   function panel() {
-    if (!enabled() && !binding?.locked) return "";
+    if (!enabled() && !binding) return "";
     return '<section><h2>Cloud backup</h2><p id="cloud-status" role="status"></p><div id="cloud-controls"></div><div id="cloud-conflicts"></div></section>';
   }
 
@@ -279,13 +285,15 @@ const ThorCloud = (() => {
     if (!label) return;
     label.textContent = message;
     const controls = document.getElementById("cloud-controls");
-    const panelMode = binding && !binding.locked ? "connected" : enabled() ? "signin" : "unavailable";
+    const panelMode = binding && !binding.locked ?
+      enabled() && binding.endpoint === endpoint ? "connected" : "local" : enabled() ? "signin" : "unavailable";
     if (controls.dataset.mode !== panelMode) {
       controls.dataset.mode = panelMode;
       controls.innerHTML = panelMode === "connected" ?
         '<button type="button" onclick="ThorCloud.syncNow()">Sync now</button> <button type="button" onclick="ThorCloud.signOut()">Lock and sign out</button>' +
         '<details><summary>Reauthenticate</summary>' + signInForm(false) + '</details>' :
-        panelMode === "signin" ? signInForm(!binding) : '<p>This account needs its configured cloud deployment to unlock.</p>';
+        panelMode === "local" ? '<button type="button" onclick="ThorCloud.signOut()">Lock and sign out</button>' :
+          panelMode === "signin" ? signInForm(!binding) : '<p>This account needs its configured cloud deployment to unlock.</p>';
     }
     const list = document.getElementById("cloud-conflicts");
     const visible = binding && !binding.locked ? conflicts : [];

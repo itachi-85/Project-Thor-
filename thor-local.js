@@ -81,7 +81,8 @@ const ThorLocal = (() => {
         scope,
         changed: cloudChanged,
         onLocked: showLocked,
-        onUnlocked: () => location.reload()
+        onUnlocked: () => location.reload(),
+        canLock: () => !saving && !jobs.length
       });
       if (locked) {
         showLocked();

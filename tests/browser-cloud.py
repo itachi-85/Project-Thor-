@@ -293,7 +293,18 @@ def main():
         assert tracked(b, D1)["rows"][0]["w"] == 110
         assert len(snapshot(b)["sessions"]) == 4
         assert {entry["collection"] for entry in snapshot(b)["entries"]} == {"meals", "checkins"}
-        print("PASS Browser origin-data deletion and account rehydration from the SQL fixture", flush=True)
+        control(origin, "disable-cloud")
+        b.evaluate("""async () => {
+          for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+          for (const name of await caches.keys()) await caches.delete(name);
+        }""")
+        open_phase(b, origin)
+        cloud_status(b, "Cloud backup is unavailable on this deployment")
+        nav(b, "settings")
+        assert b.get_by_role("button", name="Sync now").count() == 0
+        b.get_by_role("button", name="Lock and sign out").click()
+        b.get_by_role("heading", name="Records locked on this device").wait_for()
+        print("PASS Browser origin-data recovery from SQL and local lock with cloud configuration removed", flush=True)
         isolated.close()
         device.close()
         other_browser.close()

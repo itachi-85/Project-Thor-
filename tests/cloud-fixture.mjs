@@ -106,7 +106,8 @@ async function runFixture() {
   assets.set("/", assets.get("/index.html"));
   const tokenOwners = new Map();
   const refreshOwners = new Map();
-  const state = { armed: false, hold: false, dropped: [], pushed: [], refreshes: 0, rejectToken: false };
+  const state = { armed: false, hold: false, dropped: [], pushed: [], refreshes: 0, rejectToken: false,
+    cloudDisabled: false };
 
   function login(owner) {
     const access = randomUUID();
@@ -125,8 +126,8 @@ async function runFixture() {
     try {
       if (req.method === "GET" && uri.pathname === "/thor-config.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
-        res.end('const THOR_SYNC_CONFIG = ' +
-          JSON.stringify({ url: "http://127.0.0.1:" + server.address().port, publishableKey: "sb_publishable_synthetic" }));
+        res.end('const THOR_SYNC_CONFIG = ' + JSON.stringify(state.cloudDisabled ? { url: "", publishableKey: "" } :
+          { url: "http://127.0.0.1:" + server.address().port, publishableKey: "sb_publishable_synthetic" }));
       } else if (req.method === "GET" && assets.has(uri.pathname)) {
         res.writeHead(200, { "Content-Type": uri.pathname.endsWith(".js") ? "text/javascript" : "text/html",
           "Cache-Control": "no-store" });
@@ -136,6 +137,7 @@ async function runFixture() {
         if (action === "arm") state.armed = true;
         if (action === "release") state.hold = false;
         if (action === "reject-token") state.rejectToken = true;
+        if (action === "disable-cloud") state.cloudDisabled = true;
         const records = action === "records" ? await pull(ownerA, uri.searchParams.get("scope") ?? scope) : undefined;
         reply(200, { ...state, records });
       } else if (req.method === "POST" && req.headers.apikey === "sb_publishable_synthetic") {
