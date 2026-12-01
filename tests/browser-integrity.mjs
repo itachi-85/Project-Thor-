@@ -9,7 +9,7 @@ const mainKey = 'thor-app-v1';
 const phaseKey = 'thor-phase1-v1';
 const baseline = 'bbeb72d5f5fbb15ffb451922d93750f8d1db4b61';
 const routes = new Map();
-for (const file of ['index.html', 'phase1.html', 'thor-storage.js', 'thor-local.js']) {
+for (const file of ['index.html', 'phase1.html', 'thor-storage.js', 'thor-local.js', 'thor-config.js', 'thor-cloud.js', 'thor-sync-storage.js', 'thor-offline.js', 'thor-sw.js']) {
   routes.set('/' + file, await readFile(new URL('../' + file, import.meta.url)));
 }
 routes.set('/', routes.get('/index.html'));

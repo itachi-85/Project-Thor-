@@ -8,7 +8,7 @@ const ThorLocal = (() => {
   let phaseMeasurements, migration, migrationError, backupStarted, legacyReadError, opened = false;
   let jobs = [], rejected = new Map(), saving = false, failure, message = "Opening local storage…";
   let remote = false, refreshNeeded = false, staleLegacySource = false;
-  let editSequence = 0;
+  let editSequence = 0, refreshSequence = 0;
   let renderedWorkout;
   const escaped = text => String(text ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -40,7 +40,9 @@ const ThorLocal = (() => {
   }
 
   async function refresh(includeArchives = true) {
+    const sequence = ++refreshSequence;
     const next = await storage.snapshot({ includeArchives });
+    if (sequence !== refreshSequence || !includeArchives && !current) return;
     if (!includeArchives) next.records.archives = current.records.archives;
     current = next;
     const { sessions, entries, preferences: stored } = current.records;
@@ -70,10 +72,21 @@ const ThorLocal = (() => {
       '<button id="export-draft" onclick="ThorLocal.exportUnsaved()" hidden>Export unsaved edits</button> ' +
       '<button id="review-local" onclick="go(\'settings\')" hidden>Review unresolved edits</button></div>');
     statusElement().setAttribute("aria-live", "polite");
+    document.getElementById("root").insertAdjacentHTML("beforebegin", '<p id="cloud-summary" role="status" hidden></p>');
     try { legacyRaw = localStorage.getItem(scope); }
     catch (error) { legacyReadError = error; }
     try {
       storage = await ThorStorage.open(scope);
+      const locked = await ThorCloud.mount(storage, {
+        scope,
+        changed: cloudChanged,
+        onLocked: showLocked,
+        onUnlocked: () => location.reload()
+      });
+      if (locked) {
+        showLocked();
+        return;
+      }
       await refresh();
       await loadRejected();
       if (!legacyReadError) {
@@ -111,6 +124,35 @@ const ThorLocal = (() => {
     }
   }
 
+  function showLocked() {
+    opened = false;
+    refreshSequence++;
+    current = undefined;
+    Object.assign(items, structuredClone(defaults));
+    document.getElementById("nav").replaceChildren();
+    document.getElementById("root").innerHTML = '<section><h2>Records locked on this device</h2>' +
+      '<p>Sign in with the linked account to view these records.</p></section>' + ThorCloud.panel();
+    ThorCloud.paint();
+  }
+
+  async function cloudChanged() {
+    if (!opened) return;
+    remote = true;
+    showStatus();
+    try { channel?.postMessage("committed"); } catch { /* Other tabs can reload. */ }
+    if (saving) return;
+    const update = retainView();
+    const workoutOpen = !!document.querySelector("#root .set");
+    try {
+      await refresh(false);
+      await loadRejected();
+      if (opened && !saving && !workoutOpen) update();
+    } catch {
+      refreshNeeded = true;
+      showStatus();
+    }
+  }
+
   async function loadRejected() {
     const pending = await storage.pendingConflicts();
     rejected = new Map([...rejected].filter(([, item]) => item.volatile));
@@ -121,6 +163,7 @@ const ThorLocal = (() => {
   const blocked = lane => [...rejected.values()].find(item => item.lane === lane);
 
   function notifySaved() {
+    ThorCloud.localChanged();
     try { channel?.postMessage("committed"); } catch { /* Other tabs can reload manually. */ }
   }
 

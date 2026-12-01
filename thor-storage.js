@@ -2,7 +2,7 @@
 
 const ThorStorage = (() => {
   const VERSION = 1;
-  const DATABASE_VERSION = 2;
+  const DATABASE_VERSION = 3;
   const DATABASE = "project-thor-records";
   const stores = ["sessions", "entries", "preferences", "archives"];
   const collections = ["meals", "walks", "measurements", "checkins"];
@@ -44,6 +44,15 @@ const ThorStorage = (() => {
     const opening = indexedDB.open(DATABASE, DATABASE_VERSION);
     opening.onupgradeneeded = event => {
       if (event.oldVersion < 2) opening.result.createObjectStore("recovery", { keyPath: ["scope", "id"] }).createIndex("scope", "scope");
+      if (event.oldVersion < 3) {
+        const cloud = opening.result.createObjectStore("cloud", { keyPath: ["scope", "key"] });
+        cloud.createIndex("scope", "scope");
+        cloud.createIndex("work", ["scope", "ready", "priority"]);
+        cloud.createIndex("pending", ["scope", "ready"]);
+        cloud.createIndex("conflicts", ["scope", "hasConflict"]);
+        cloud.createIndex("deferred", ["scope", "waiting"]);
+        opening.result.createObjectStore("cloudMeta", { keyPath: "id" });
+      }
       if (event.oldVersion !== 0) return;
       for (const name of stores) {
         const store = opening.result.createObjectStore(name, { keyPath: ["scope", "id"] });
@@ -82,30 +91,50 @@ const ThorStorage = (() => {
     const put = (store, data) => request(store.put({ ...data, scope }));
     const list = store => request(store.index("scope").getAll(scope));
 
+    const cloud = ThorSyncStorage.create(scope, {
+      transact, request, equivalent, assert, validateSession, validateEntry, validatePreference
+    });
+
+    function local(names, mode, action) {
+      const extra = mode === "readwrite" ? ["cloudMeta", "cloud"] : ["cloudMeta"];
+      return transact([...names, ...extra], mode, async tables => {
+        const binding = await request(tables.cloudMeta.get("account"));
+        assert(!binding?.locked, "Sign in to unlock the records on this device.");
+        return action(tables);
+      });
+    }
+
+    async function saveLocal(tables, name, record, rows) {
+      await put(tables[name], record);
+      await cloud.capture(tables, name, record, rows);
+    }
+
     return {
+      cloud,
       async pendingConflicts() {
-        return transact(["recovery"], "readonly", ({ recovery }) => list(recovery));
+        return local(["recovery"], "readonly", ({ recovery }) => list(recovery));
       },
 
       async keepConflict(item) {
-        return transact(["recovery"], "readwrite", ({ recovery }) => put(recovery, item));
+        return local(["recovery"], "readwrite", ({ recovery }) => put(recovery, item));
       },
 
       async dismissConflicts(ids) {
-        return transact(["recovery"], "readwrite", ({ recovery }) =>
+        return local(["recovery"], "readwrite", ({ recovery }) =>
           Promise.all(ids.map(id => request(recovery.delete([scope, id])))));
       },
 
       async snapshot({ includeArchives = true } = {}) {
         const names = includeArchives ? stores : stores.filter(name => name !== "archives");
-        const records = await transact(names, "readonly", tables => Promise.all(
+        const records = await local(names, "readonly", tables => Promise.all(
           names.map(async name => [name, (await list(tables[name])).map(({ scope, ...record }) => record)])
         ));
         return { format: "project-thor-backup", schemaVersion: VERSION, scope, records: Object.fromEntries(records) };
       },
 
       async set(run, edit) {
-        return transact(["sessions"], "readwrite", async ({ sessions }) => {
+        return local(["sessions"], "readwrite", async tables => {
+          const { sessions } = tables;
           const saved = run.id
             ? await get(sessions, run.id)
             : await request(sessions.index("slot").get([scope, run.slot]));
@@ -144,13 +173,14 @@ const ThorStorage = (() => {
           if (!session.rows.some(row => row.done)) session.status = "in-progress";
           session.updatedAt = new Date().toISOString();
           session.revision = previousRevision + 1;
-          await put(sessions, session);
+          await saveLocal(tables, "sessions", session, [row]);
           return { previousRevision, revision: session.revision };
         });
       },
 
       async finish(run) {
-        return transact(["sessions"], "readwrite", async ({ sessions }) => {
+        return local(["sessions"], "readwrite", async tables => {
+          const { sessions } = tables;
           const saved = run.id
             ? await get(sessions, run.id)
             : await request(sessions.index("slot").get([scope, run.slot]));
@@ -161,38 +191,39 @@ const ThorStorage = (() => {
           saved.revision = (saved.revision ?? 0) + 1;
           saved.status = "complete";
           saved.updatedAt = new Date().toISOString();
-          await put(sessions, saved);
+          await saveLocal(tables, "sessions", saved, []);
           return saved;
         });
       },
 
       async append(collection, record) {
         validateEntry({ ...record, collection });
-        return transact(["entries"], "readwrite", async ({ entries }) => {
-          if (!await get(entries, record.id)) await put(entries, { ...record, collection });
+        return local(["entries"], "readwrite", async tables => {
+          if (!await get(tables.entries, record.id)) await saveLocal(tables, "entries", { ...record, collection });
         });
       },
 
       async settings(changes) {
-        return transact(["preferences"], "readwrite", async ({ preferences }) => {
+        return local(["preferences"], "readwrite", async tables => {
+          const { preferences } = tables;
           for (const { id, expected, value } of changes) {
             validatePreference({ id, value });
             const record = await get(preferences, id);
             if (record && record.value !== expected && record.value !== value) {
               throw conflict("Another tab changed these settings. Reload saved records before editing.");
             }
-            await put(preferences, { id, value });
+            await saveLocal(tables, "preferences", { id, value });
           }
         });
       },
 
       async importBackup(backup) {
         validateBackup(backup, scope);
-        return transact(stores, "readwrite", tables => writeBackup(tables, backup.records));
+        return local(stores, "readwrite", tables => writeBackup(tables, backup.records));
       },
 
       async importLegacy(migration, exercises) {
-        return transact(stores, "readwrite", async tables => {
+        return local(stores, "readwrite", async tables => {
           const prior = await get(tables.archives, migration.id);
           if (prior) return prior;
           const known = legacyOccurrences(await list(tables.archives), exercises);
@@ -268,9 +299,9 @@ const ThorStorage = (() => {
           if (name === "sessions" && record.slot &&
             await request(tables.sessions.index("slot").get([scope, record.slot]))) {
             const { slot, ...additional } = record;
-            await put(tables[name], additional);
+            await saveLocal(tables, name, additional);
           } else {
-            await put(tables[name], record);
+            await saveLocal(tables, name, record);
           }
         }
       }

@@ -20,7 +20,8 @@ DATE = "2026-11-21"
 
 @contextmanager
 def serve(repo, revision, working_tree):
-    names = ("index.html", "phase1.html", "thor-storage.js", "thor-local.js")
+    original = ("index.html", "phase1.html", "thor-storage.js", "thor-local.js")
+    names = original + ("thor-config.js", "thor-cloud.js", "thor-sync-storage.js", "thor-offline.js", "thor-sw.js")
     files = {
         name: (repo / name).read_bytes() if working_tree else
         subprocess.check_output(["git", "-C", str(repo), "show", f"{revision}:{name}"])
@@ -28,7 +29,7 @@ def serve(repo, revision, working_tree):
     }
     files.update({
         "previous/" + name: subprocess.check_output(["git", "-C", str(repo), "show", f"{PREVIOUS}:{name}"])
-        for name in names
+        for name in original
     })
     files[""] = files["index.html"]
     files["fixture"] = b"<!doctype html><title>Synthetic fixture</title>"
@@ -365,18 +366,18 @@ def offline_existing_tab(ctx, origin):
     open_app(page, origin)
     nav(page, "workouts")
     date(page, DATE)
+    page.wait_for_function("navigator.serviceWorker.controller !== null")
     ctx.set_offline(True)
     seed_set(page)
     assert len(snapshot(page)["sessions"]) == 1
-    try:
-        page.reload(wait_until="domcontentloaded", timeout=5000)
-    except Error:
-        pass
-    assert page.locator("#nav button").count() == 0
+    page.reload(wait_until="domcontentloaded")
+    page.locator("#nav button").first.wait_for()
+    nav(page, "workouts")
+    date(page, DATE)
+    assert row(page).get_by_label("Weight pounds").input_value() == "75.5"
     ctx.set_offline(False)
-    open_app(page, origin)
     assert len(snapshot(page)["sessions"]) == 1
-    return {"open_tab_saved_offline": True, "cold_offline_reload": "app unavailable", "online_reopen": "record present"}
+    return {"open_tab_saved_offline": True, "cold_offline_reload": "cached app opened", "record_present": True}
 
 
 def site_data_deletion(ctx, origin):
@@ -604,8 +605,8 @@ def upgrade_v1(ctx, origin):
     result = snapshot(page)
     assert result["sessions"] == old["sessions"]
     assert sorted(item["data"]["name"] for item in result["entries"]) == ["After upgrade", "Initial synthetic meal"]
-    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 2
-    return {"real_v1_data_preserved": True, "v2_upgrade": True, "v1_archive_deduplicated": True}
+    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 3
+    return {"real_v1_data_preserved": True, "v3_upgrade": True, "v1_archive_deduplicated": True}
 
 
 def same_form_and_peer_updates(ctx, origin):
@@ -644,7 +645,7 @@ def main():
         ("passed", transaction_boundary), ("passed", queue_conflict), ("passed", stale_finish),
         ("passed", redraw_preserves_form), ("passed", overlapping_migration),
         ("passed", migration_postcommit_status), ("passed", stable_identity_import),
-        ("passed_with_known_gap", offline_existing_tab), ("passed_with_known_gap", site_data_deletion),
+        ("passed", offline_existing_tab), ("passed_with_known_gap", site_data_deletion),
         ("passed", large_history), ("passed", simultaneous_migrations),
         ("passed", simultaneous_overlapping_backups), ("passed", migration_abort_retry),
         ("passed", ambiguous_legacy_edits), ("passed", upgrade_v1),
