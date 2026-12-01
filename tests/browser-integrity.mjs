@@ -310,6 +310,10 @@ try {
     await click(b, '#reload-local');
     await b.poll(`document.querySelector('${banner}').textContent.startsWith('Loaded saved records')`);
     assert.equal((await setValues(b))[0], '92');
+    // Clear this test's conflict explicitly before subsequent scenarios reuse the profile.
+    await click(b, '#review-local');
+    await click(b, 'button[onclick*="ThorLocal.dismissConflict"]');
+    await b.poll(`document.querySelector('${banner}').textContent.startsWith('Held edit dismissed')`);
     a.close(); b.close();
   });
 

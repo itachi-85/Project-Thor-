@@ -2,6 +2,7 @@
 
 const ThorStorage = (() => {
   const VERSION = 1;
+  const DATABASE_VERSION = 2;
   const DATABASE = "project-thor-records";
   const stores = ["sessions", "entries", "preferences", "archives"];
   const collections = ["meals", "walks", "measurements", "checkins"];
@@ -40,8 +41,10 @@ const ThorStorage = (() => {
 
   async function open(scope) {
     assert(keys.includes(scope), "Unknown Project THOR profile.");
-    const opening = indexedDB.open(DATABASE, VERSION);
-    opening.onupgradeneeded = () => {
+    const opening = indexedDB.open(DATABASE, DATABASE_VERSION);
+    opening.onupgradeneeded = event => {
+      if (event.oldVersion < 2) opening.result.createObjectStore("recovery", { keyPath: ["scope", "id"] }).createIndex("scope", "scope");
+      if (event.oldVersion !== 0) return;
       for (const name of stores) {
         const store = opening.result.createObjectStore(name, { keyPath: ["scope", "id"] });
         store.createIndex("scope", "scope");
@@ -80,6 +83,19 @@ const ThorStorage = (() => {
     const list = store => request(store.index("scope").getAll(scope));
 
     return {
+      async pendingConflicts() {
+        return transact(["recovery"], "readonly", ({ recovery }) => list(recovery));
+      },
+
+      async keepConflict(item) {
+        return transact(["recovery"], "readwrite", ({ recovery }) => put(recovery, item));
+      },
+
+      async dismissConflicts(ids) {
+        return transact(["recovery"], "readwrite", ({ recovery }) =>
+          Promise.all(ids.map(id => request(recovery.delete([scope, id])))));
+      },
+
       async snapshot({ includeArchives = true } = {}) {
         const names = includeArchives ? stores : stores.filter(name => name !== "archives");
         const records = await transact(names, "readonly", tables => Promise.all(
@@ -110,7 +126,8 @@ const ThorStorage = (() => {
           if (row[edit.field] !== edit.expected && row[edit.field] !== edit.value) {
             throw conflict("Another tab changed this set field. Reload saved records before editing it again.");
           }
-          if (saved && row[edit.field] === edit.value) return saved;
+          const previousRevision = session.revision ?? 0;
+          if (saved && row[edit.field] === edit.value) return { previousRevision, revision: previousRevision };
           if (edit.field === "done" && edit.value && (row.w === null || !(row.r > 0))) {
             throw new Error("Enter a weight and at least one rep before checking off this set.");
           }
@@ -126,8 +143,9 @@ const ThorStorage = (() => {
           if (!session.rows.includes(row)) session.rows.push(row);
           if (!session.rows.some(row => row.done)) session.status = "in-progress";
           session.updatedAt = new Date().toISOString();
+          session.revision = previousRevision + 1;
           await put(sessions, session);
-          return session;
+          return { previousRevision, revision: session.revision };
         });
       },
 
@@ -136,7 +154,11 @@ const ThorStorage = (() => {
           const saved = run.id
             ? await get(sessions, run.id)
             : await request(sessions.index("slot").get([scope, run.slot]));
-          assert(saved?.rows.some(row => row.done), "Check at least one finished set.");
+          if (!saved || (saved.revision ?? 0) !== run.reviewRevision || !equivalent(saved.plan, run.plan)) {
+            throw conflict("Another tab changed this workout. Reload and review its sets before marking it complete.");
+          }
+          assert(saved.rows.some(row => row.done), "Check at least one finished set.");
+          saved.revision = (saved.revision ?? 0) + 1;
           saved.status = "complete";
           saved.updatedAt = new Date().toISOString();
           await put(sessions, saved);
@@ -164,37 +186,122 @@ const ThorStorage = (() => {
         });
       },
 
-      async importBackup(backup, migrationId) {
+      async importBackup(backup) {
         validateBackup(backup, scope);
+        return transact(stores, "readwrite", tables => writeBackup(tables, backup.records));
+      },
+
+      async importLegacy(migration, exercises) {
         return transact(stores, "readwrite", async tables => {
-          if (migrationId && await get(tables.archives, migrationId)) return false;
-          for (const name of stores) {
-            for (const record of backup.records[name]) {
-              const old = await get(tables[name], record.id);
-              if (old) {
-                const { scope, ...existing } = old;
-                const { slot, ...withoutSlot } = record;
-                const sameDetachedSession = name === "sessions" && slot &&
-                  !existing.slot && equivalent(existing, withoutSlot);
-                if (!sameDetachedSession && !equivalent(existing, record)) {
-                  throw conflict("Backup contains an ID with different saved data. Restore it in an empty browser profile to review both copies.");
-                }
-                continue;
-              }
-              if (name === "sessions" && record.slot &&
-                await request(tables.sessions.index("slot").get([scope, record.slot]))) {
-                // Keep distinct histories. Only one workout owns the default date/template slot.
-                const { slot, ...additional } = record;
-                await put(tables[name], additional);
-              } else {
-                await put(tables[name], record);
-              }
+          const prior = await get(tables.archives, migration.id);
+          if (prior) return prior;
+          const known = legacyOccurrences(await list(tables.archives), exercises);
+          const incoming = countOccurrences(migration.identities);
+          const accepted = [];
+          const issues = [];
+          const records = { sessions: [], entries: [], preferences: [], archives: [] };
+          for (const identity of migration.identities) {
+            const previous = known.get(identity.key);
+            if (identity.occurrence <= (previous?.get(identity.fingerprint) ?? 0)) {
+              accepted.push(identity);
+              continue;
+            }
+            // Appending to an otherwise intact group is safe. When old occurrences
+            // disappeared, a new value could be an edit or a different session.
+            if (previous && [...previous].some(([value, count]) =>
+              (incoming.get(identity.key)?.get(value) ?? 0) < count)) {
+              issues.push({ store: identity.store, label: identity.label,
+                reason: "Changed legacy record could overlap with saved history." });
+              continue;
+            }
+            accepted.push(identity);
+            records[identity.store].push(migration.backup.records[identity.store][identity.index]);
+          }
+          for (const setting of migration.backup.records.preferences) {
+            const previous = await get(tables.preferences, setting.id);
+            if (previous && previous.value !== setting.value) {
+              issues.push({ store: "preferences", label: setting.id, reason: "Saved preference differs from legacy data." });
+            } else {
+              records.preferences.push(setting);
             }
           }
-          return true;
+          const archive = { ...migration.backup.records.archives[0],
+            accepted: accepted.map(({ index, store }) => ({ index, store })), issues };
+          records.archives.push(archive);
+          await writeBackup(tables, records);
+          return archive;
         });
       }
     };
+
+    async function writeBackup(tables, records) {
+      if (records.sessions.length) {
+        const owners = new Map();
+        for (const existing of await list(tables.sessions)) {
+          for (const row of existing.rows) {
+            if (!owners.has(row.id)) owners.set(row.id, new Set());
+            owners.get(row.id).add(existing.id);
+          }
+        }
+        for (const session of records.sessions) {
+          for (const row of session.rows) {
+            const owner = owners.get(row.id);
+            if (owner && (owner.size !== 1 || !owner.has(session.id))) {
+              throw conflict("A set ID is already assigned to a different workout. Keep the original backup for review.");
+            }
+            owners.set(row.id, new Set([session.id]));
+          }
+        }
+      }
+      for (const name of stores) {
+        for (const record of records[name]) {
+          const old = await get(tables[name], record.id);
+          if (old) {
+            const { scope, ...existing } = old;
+            const { slot, ...withoutSlot } = record;
+            const sameDetachedSession = name === "sessions" && slot && !existing.slot && equivalent(existing, withoutSlot);
+            if (!sameDetachedSession && !equivalent(existing, record)) {
+              throw conflict("Backup contains an ID with different saved data. Restore it in an empty browser profile to review both copies.");
+            }
+            continue;
+          }
+          if (name === "sessions" && record.slot &&
+            await request(tables.sessions.index("slot").get([scope, record.slot]))) {
+            const { slot, ...additional } = record;
+            await put(tables[name], additional);
+          } else {
+            await put(tables[name], record);
+          }
+        }
+      }
+    }
+  }
+
+  function countOccurrences(identities) {
+    const counts = new Map();
+    for (const item of identities) {
+      if (!counts.has(item.key)) counts.set(item.key, new Map());
+      const group = counts.get(item.key);
+      group.set(item.fingerprint, Math.max(group.get(item.fingerprint) ?? 0, item.occurrence));
+    }
+    return counts;
+  }
+
+  function legacyOccurrences(archives, exercises) {
+    const identities = [];
+    for (const archive of archives) {
+      if (archive.id.startsWith("unreadable-")) continue;
+      try {
+        const legacy = convertLegacy(JSON.parse(archive.raw), exercises);
+        const accepted = archive.accepted && new Set(archive.accepted.map(item => item.store + ":" + item.index));
+        for (const item of legacy.identities) {
+          if (!accepted || accepted.has(item.store + ":" + item.index)) identities.push(item);
+        }
+      } catch {
+        // An unreadable archive still remains available for manual recovery.
+      }
+    }
+    return countOccurrences(identities);
   }
 
   function serializedValue(value) {
@@ -204,6 +311,7 @@ const ThorStorage = (() => {
   function validateBackup(backup, scope) {
     assert(backup?.format === "project-thor-backup" && backup.schemaVersion === VERSION &&
       backup.scope === scope && object(backup.records), "Unsupported backup version or Project THOR profile.");
+    const setIds = new Set();
     for (const store of stores) {
       const records = backup.records[store];
       assert(Array.isArray(records), "Backup is missing " + store + ".");
@@ -211,11 +319,21 @@ const ThorStorage = (() => {
       for (const record of records) {
         assert(object(record) && identifier(record.id) && !ids.has(record.id), "Invalid or repeated record ID.");
         ids.add(record.id);
-        if (store === "sessions") validateSession(record);
+        if (store === "sessions") {
+          validateSession(record);
+          for (const row of record.rows) {
+            assert(!setIds.has(row.id), "A set ID appears in more than one workout.");
+            setIds.add(row.id);
+          }
+        }
         if (store === "entries") validateEntry(record);
         if (store === "preferences") validatePreference(record);
         if (store === "archives") {
-          assert(typeof record.raw === "string" && record.source === scope,
+          assert(typeof record.raw === "string" && record.source === scope &&
+            (record.accepted === undefined || Array.isArray(record.accepted) && record.accepted.every(item =>
+              object(item) && ["sessions", "entries"].includes(item.store) && Number.isSafeInteger(item.index) && item.index >= 0)) &&
+            (record.issues === undefined || Array.isArray(record.issues) && record.issues.every(item =>
+              object(item) && typeof item.label === "string" && typeof item.reason === "string")),
             "Invalid or mismatched legacy archive.");
         }
       }
@@ -241,6 +359,7 @@ const ThorStorage = (() => {
     assert(isoDate(session.date) && Number.isInteger(session.day) && session.day >= 0 && session.day <= 6 &&
       typeof session.name === "string" && typeof session.phase === "string" &&
       typeof session.createdAt === "string" && typeof session.updatedAt === "string" &&
+      (session.revision === undefined || Number.isSafeInteger(session.revision) && session.revision >= 0 && session.revision < Number.MAX_SAFE_INTEGER) &&
       ["in-progress", "complete"].includes(session.status) &&
       (session.slot === undefined || session.slot === session.date + "-" + session.day) &&
       Array.isArray(session.plan) && Array.isArray(session.rows), "Invalid workout session.");
@@ -275,11 +394,27 @@ const ThorStorage = (() => {
     let original;
     try { original = JSON.parse(raw); }
     catch { throw new Error("Legacy JSON cannot be read. Download the original for recovery."); }
+    const { records, counts, identities } = convertLegacy(original, exercises);
+    const id = await digest(canonical(original));
+    records.archives.push({ id, source: scope, raw });
+    const backup = { format: "project-thor-backup", schemaVersion: VERSION, scope, records };
+    validateBackup(backup, scope);
+    return { id, backup, counts, identities };
+  }
+
+  function convertLegacy(original, exercises) {
     assert(object(original) && ["workouts", "meals", "measurements"].every(name =>
       Array.isArray(original[name])), "Unrecognized legacy backup. Preserve the original for recovery.");
-    const id = await digest(canonical(original));
     const records = Object.fromEntries(stores.map(name => [name, []]));
-    records.archives.push({ id, source: scope, raw });
+    const identities = [];
+    const seen = new Map();
+    function add(store, key, label, data, fingerprint) {
+      const signature = canonical([key, fingerprint]);
+      const occurrence = (seen.get(signature) ?? 0) + 1;
+      seen.set(signature, occurrence);
+      identities.push({ store, key, label, index: records[store].length, fingerprint, occurrence });
+      records[store].push(data);
+    }
     const counts = { workouts: original.workouts.length, meals: original.meals.length, recoveredDrafts: 0, duplicateSlots: 0 };
     for (const collection of collections) {
       const items = original[collection] ?? [];
@@ -291,12 +426,15 @@ const ThorStorage = (() => {
         if (collection === "meals") {
           for (const field of ["cal", "p", "c", "f"]) values[field] = numberOrNull(values[field]) ?? 0;
         }
-        records.entries.push({
+        const fingerprint = canonical(values);
+        const identity = data.id != null ? canonical(data.id) : collection === "measurements" ? values.date : fingerprint;
+        const key = collection + ":" + identity;
+        add("entries", key, collection + " · " + values.date, {
           id: uuid(), collection, data: values,
           createdAt: (isoDate(data.date) ? data.date : "1970-01-01") + "T00:00:00.000Z",
           // Keeps the original order when multiple legacy records share a date.
           order: index
-        });
+        }, fingerprint);
       });
     }
     for (const [name, value] of [
@@ -329,7 +467,9 @@ const ThorStorage = (() => {
       }
       session.status = workout.status === "complete" || (workout.status == null && session.rows.some(row => row.done))
         ? "complete" : "in-progress";
-      records.sessions.push(session);
+      const legacyId = ["string", "number"].includes(typeof workout.id) ? String(workout.id) : slot;
+      add("sessions", "workout:" + legacyId, session.date + " · " + session.name,
+        session, legacyWorkoutFingerprint(session));
     }
 
     const drafts = original.drafts ?? {};
@@ -358,14 +498,20 @@ const ThorStorage = (() => {
       if (recovered.rows.length) {
         if (!claimedSlots.has(key)) recovered.slot = key;
         claimedSlots.add(key);
-        records.sessions.push(recovered);
+        add("sessions", "draft:" + key, recovered.date + " · " + recovered.name,
+          recovered, legacyWorkoutFingerprint(recovered));
         counts.recoveredDrafts++;
       }
     }
 
-    const backup = { format: "project-thor-backup", schemaVersion: VERSION, scope, records };
-    validateBackup(backup, scope);
-    return { id, backup, counts };
+    return { records, counts, identities };
+  }
+
+  function legacyWorkoutFingerprint(session) {
+    return canonical({
+      date: session.date, day: session.day, name: session.name, phase: session.phase,
+      status: session.status, plan: session.plan, rows: session.rows.map(({ id, ...row }) => row)
+    });
   }
 
   function legacySession(date, day, name, phase, timestamp) {

@@ -78,11 +78,11 @@ function inputs(spec){
   ' value="'+esc(value??"")+'" required></div>').join("")+'</div>'
 }
 function nutrition(){let t=sum();return '<div class="tiles">'+[["Calories","cal","kcal"],["Protein","p","g"],["Carbs","c","g"],["Fat","f","g"]].map(([label,key,u])=>'<section><small>'+label+'</small><div class="number">'+Math.round(t[key])+'</div><small>/ '+db.targets[key]+' '+u+'</small>'+bar(t[key],db.targets[key])+'</section>').join("")+'</div><section><h2>Log food</h2><form onsubmit="meal(event)">'+inputs([["date","Date","date",date()],["name","Food","text",""],["cal","Calories","number",""],["p","Protein g","number",""],["c","Carbs g","number",""],["f","Fat g","number",""]])+'<p><button class="gold">Save meal</button></p></form><div class="callout">Starting target ~2,350 kcal; 190 g protein; 245 g carbs; 68 g fat. Keep weekends accountable. Adjust only after sufficient trend data.</div></section><section><h2>Recent meals</h2>'+db.meals.slice(-15).reverse().map(x=>'<div class="entry">'+esc(x.date)+' · <strong>'+esc(x.name)+'</strong> · '+x.cal+' kcal · '+x.p+'P '+x.c+'C '+x.f+'F</div>').join("")+'</section>'}
-function meal(e){e.preventDefault();let f=new FormData(e.target),o={date:f.get("date"),name:f.get("name")};for(let k of ["cal","p","c","f"])o[k]=num(f.get(k));ThorLocal.append("meals",o)}
+function meal(e){e.preventDefault();let f=new FormData(e.target),o={date:f.get("date"),name:f.get("name")};for(let k of ["cal","p","c","f"])o[k]=num(f.get(k));ThorLocal.append("meals",o,e.target)}
 function cardio(){return '<section><h2>Cardio & recovery log</h2><p>Aim for 20–30 min walking as tolerated. No treadmill incline or exertion is mandatory.</p><form onsubmit="walk(event)">'+inputs([["date","Date","date",date()],["minutes","Minutes","number",20],["sleep","Sleep hours","number",7],["recovery","Recovery 1–5","number",3]])+'<label>Notes / symptoms (optional)</label><textarea name="notes" rows="2"></textarea><p><button class="gold">Save recovery</button></p></form></section><section><h2>Recent cardio</h2>'+db.walks.slice(-15).reverse().map(x=>'<div class="entry"><strong>'+esc(x.date)+' · '+esc(x.minutes)+' min</strong> · sleep '+esc(x.sleep)+' h · recovery '+esc(x.recovery)+'/5 <p>'+esc(x.notes)+'</p></div>').join("")+'</section>'}
-function walk(e){e.preventDefault();ThorLocal.append("walks",Object.fromEntries(new FormData(e.target).entries()))}
+function walk(e){e.preventDefault();ThorLocal.append("walks",Object.fromEntries(new FormData(e.target).entries()),e.target)}
 function measure(){return '<section><h2>Body measurements</h2><p>Consistent morning measurements; compare 7-day weight averages, waist, strength, and progress photos.</p><form onsubmit="bodylog(event)">'+inputs([["date","Date","date",date()],["weight","Weight lb","number",recent(db.measurements,"weight",198)],["waist","Waist in","number",recent(db.measurements,"waist",40)],["neck","Neck in","number",15.5]])+'<p><button class="gold">Save measurements</button></p></form></section><section><h2>Check-in history</h2>'+db.measurements.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(x=>'<div class="entry"><strong>'+esc(x.date)+'</strong> · '+esc(x.weight)+' lb · waist '+esc(x.waist)+'″ · neck '+esc(x.neck)+'″</div>').join("")+'</section>'}
-function bodylog(e){e.preventDefault();ThorLocal.append("measurements",Object.fromEntries(new FormData(e.target).entries()))}
+function bodylog(e){e.preventDefault();ThorLocal.append("measurements",Object.fromEntries(new FormData(e.target).entries()),e.target)}
 function roadmap(){return '<section><h2>52-week production plan</h2><div class="callout">Current: '+esc(currentPhase().label)+' · Week '+programWeek()+' / 52. '+esc(currentPhase().focus)+'</div>'+[["1–8","Foundation","Establish strength, volume and a sustainable fat-loss trend."],["9–16","Forge","Progress overload; prioritize delts, upper chest, back and arms."],["17–28","Build","Reassess calories, strength and physique; maintain or build as appropriate."],["29–40","Refine","Continue muscle development, waist reduction and recovery."],["41–48","Reveal","Incrementally sharpen definition without depleting muscle."],["49–52","Camera-ready","Stable food, hydration, performance and presentation; no extreme dehydration."]].map(x=>'<div class="entry"><strong>Weeks '+x[0]+' · '+x[1]+'</strong><p>'+x[2]+'</p></div>').join("")+'</section>'}
 function settings(){
  return ThorLocal.panel()+'<section><h2>Targets and timeline</h2><form onsubmit="targets(event)">'+
@@ -97,7 +97,7 @@ function targets(event){
   const submitted=data.get(key),original=form.elements[key].defaultValue;
   if(submitted!==original) changes[key]={value:key==="start"?submitted:Number(submitted),expected:key==="start"?original:Number(original)};
  }
- if(Object.keys(changes).length)ThorLocal.updateSettings(changes)
+ if(Object.keys(changes).length)ThorLocal.updateSettings(changes,form)
 }
 function download(data,name,type){let url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function csv(){
@@ -178,7 +178,7 @@ function checkin(){
 function saveCheckin(e){
  e.preventDefault();let f=new FormData(e.target),x=Object.fromEntries(f.entries());
  if(num(x.weight)<=0||num(x.waist)<=0||num(x.performance)<1||num(x.performance)>5||num(x.recovery)<1||num(x.recovery)>5||num(x.adherence)<0||num(x.adherence)>100){alert("Please check your entered measurements and ratings.");return}
- ThorLocal.append("checkins",x)
+ ThorLocal.append("checkins",x,e.target)
 }
 function checkinAdvice(a,b){
  if(!b)return 'Baseline saved. Compare it with your next weekly check-in before deciding on changes.';

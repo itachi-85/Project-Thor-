@@ -6,23 +6,32 @@ const ThorLocal = (() => {
   const { uuid, isoDate, blank, populated, workout } = ThorStorage;
   let scope, defaults, exercises, renderPage, items, preferences, storage, channel, current, legacyRaw;
   let phaseMeasurements, migration, migrationError, backupStarted, legacyReadError, opened = false;
-  let jobs = [], saving = false, failure, message = "Opening local storage…";
-  let remote = false, lastEditSaved = false;
+  let jobs = [], rejected = new Map(), saving = false, failure, message = "Opening local storage…";
+  let remote = false, refreshNeeded = false, staleLegacySource = false;
+  let editSequence = 0;
   let renderedWorkout;
   const escaped = text => String(text ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const statusElement = () => document.getElementById("storage-alert");
-  const canWrite = () => opened && legacyRaw === null && !legacyReadError;
+  const canWrite = () => opened && legacyRaw === null && !legacyReadError && !staleLegacySource;
+  const legacyIssues = () => (current?.records.archives ?? []).flatMap(archive => archive.issues ?? []);
 
   function showStatus() {
     const banner = statusElement();
-    banner.textContent = message;
+    const count = rejected.size;
+    const volatile = [...rejected.values()].some(item => item.volatile);
+    banner.textContent = message + (count ? " Review " + count + (count === 1 ? " unresolved edit." : " unresolved edits.") : "") +
+      (legacyIssues().length && !message.includes("legacy overlaps") ? " Legacy overlaps are available for review in Settings." : "") +
+      (failure && jobs.length && !message.startsWith("Pending changes not saved") ? " Pending changes still need retry or export." : "") +
+      (volatile ? " Some edits could not be kept on disk. Export them before closing this tab." : "") +
+      (remote && canWrite() ? " Another tab updated records. Reload to see them here." : "");
     const retry = document.getElementById("retry-local");
     const reload = document.getElementById("reload-local");
     const exportDraft = document.getElementById("export-draft");
     retry.hidden = !failure || failure.name === "ConflictError";
-    reload.hidden = !failure && !remote;
-    exportDraft.hidden = !jobs.length;
+    reload.hidden = !failure && !remote && !refreshNeeded && !count && !staleLegacySource;
+    exportDraft.hidden = !jobs.length && !count;
+    document.getElementById("review-local").hidden = !count && !legacyIssues().length;
   }
 
   function setStatus(text) {
@@ -58,48 +67,42 @@ const ThorLocal = (() => {
     statusElement().insertAdjacentHTML("afterend",
       '<div><button id="retry-local" onclick="ThorLocal.retry()" hidden>Retry save</button> ' +
       '<button id="reload-local" onclick="ThorLocal.reload()" hidden>Reload saved records</button> ' +
-      '<button id="export-draft" onclick="ThorLocal.exportUnsaved()" hidden>Export unsaved edits</button></div>');
+      '<button id="export-draft" onclick="ThorLocal.exportUnsaved()" hidden>Export unsaved edits</button> ' +
+      '<button id="review-local" onclick="go(\'settings\')" hidden>Review unresolved edits</button></div>');
     statusElement().setAttribute("aria-live", "polite");
     try { legacyRaw = localStorage.getItem(scope); }
     catch (error) { legacyReadError = error; }
     try {
       storage = await ThorStorage.open(scope);
       await refresh();
-      if (legacyRaw !== null && !legacyReadError) {
-        try {
-          migration = await ThorStorage.prepareLegacy(legacyRaw, scope, exercises);
-          if (current.records.archives.some(archive => archive.id === migration.id)) {
-            legacyRaw = null;
-            migration = null;
-          }
-        } catch (error) {
-          const recovery = await ThorStorage.recoveryArchive(legacyRaw, scope);
-          if (current.records.archives.some(archive => archive.id === recovery.id && archive.raw === legacyRaw)) {
-            legacyRaw = null;
-          } else {
-            migrationError = error.message;
-          }
-        }
+      await loadRejected();
+      if (!legacyReadError) {
+        const initialSource = legacyRaw;
+        await assessLegacy(initialSource);
+        staleLegacySource = localStorage.getItem(scope) !== initialSource;
       }
       opened = true;
       if (typeof BroadcastChannel !== "undefined") {
         channel = new BroadcastChannel("project-thor-records-" + scope);
         channel.onmessage = () => {
           remote = true;
-          if (canWrite() && !jobs.length && !saving) {
-            setStatus((lastEditSaved ? "Saved on this device. " : "") +
-              "Another tab updated records. Reload to see them here.");
-          }
+          showStatus();
         };
       }
+      window.addEventListener("storage", event => {
+        if (event.key !== scope && event.key !== null) return;
+        staleLegacySource = true;
+        if (!saving) setStatus("Legacy data changed in another tab. Reload saved records to review it.");
+      });
       window.addEventListener("beforeunload", event => {
-        if (jobs.length) {
+        if (jobs.length || [...rejected.values()].some(item => item.volatile)) {
           event.preventDefault();
           event.returnValue = "";
         }
       });
       if (canWrite()) setStatus("Local storage ready.");
       else if (legacyReadError) setStatus("Legacy storage could not be checked. Logging is paused to protect your history.");
+      else if (staleLegacySource) setStatus("Legacy data changed while opening storage. Reload saved records to review it.");
       else setStatus(migrationError || "Legacy history found. Open Settings to back it up and review migration.");
       renderPage();
     } catch (error) {
@@ -108,14 +111,38 @@ const ThorLocal = (() => {
     }
   }
 
-  function enqueue(action, details, after) {
+  async function loadRejected() {
+    const pending = await storage.pendingConflicts();
+    rejected = new Map([...rejected].filter(([, item]) => item.volatile));
+    pending.sort((a, b) => a.queuedAt - b.queuedAt || a.sequence - b.sequence);
+    for (const item of pending) rejected.set(item.id, item);
+  }
+
+  const blocked = lane => [...rejected.values()].find(item => item.lane === lane);
+
+  function notifySaved() {
+    try { channel?.postMessage("committed"); } catch { /* Other tabs can reload manually. */ }
+  }
+
+  function enqueue(lane, action, details, after) {
     if (!canWrite()) {
       setStatus("Logging is paused. Open Settings for storage recovery.");
       return;
     }
-    jobs.push({ action, details, after });
+    jobs.push({ id: uuid(), lane, action, details, after, queuedAt: Date.now(), sequence: ++editSequence });
     showStatus();
     if (!failure) void drain();
+  }
+
+  async function keepRejected(job, message) {
+    const { id, lane, details, queuedAt, sequence } = job;
+    const item = { id, lane, details, queuedAt, sequence, message };
+    try {
+      await storage.keepConflict(item);
+    } catch {
+      item.volatile = true;
+    }
+    rejected.set(item.id, item);
   }
 
   async function drain() {
@@ -124,18 +151,28 @@ const ThorLocal = (() => {
     failure = null;
     setStatus("Saving on this device…");
     const completed = [];
+    let conflictMessage;
     while (jobs.length) {
       const job = jobs[0];
+      const prior = blocked(job.lane);
       try {
-        await job.action();
-        jobs.shift();
-        lastEditSaved = true;
-        if (job.after) completed.push(job.after);
-        channel?.postMessage("committed");
+        if (prior) {
+          conflictMessage = prior.message;
+          await keepRejected(job, conflictMessage);
+        } else {
+          await job.action();
+          if (job.after) completed.push(job.after);
+          notifySaved();
+        }
       } catch (error) {
-        failure = error;
-        break;
+        if (error.name !== "ConflictError") {
+          failure = error;
+          break;
+        }
+        conflictMessage = error.message;
+        await keepRejected(job, conflictMessage);
       }
+      jobs.shift();
     }
     try {
       await refresh(false);
@@ -143,12 +180,11 @@ const ThorLocal = (() => {
       if (failure) {
         setStatus("Pending changes not saved. " + failure.message);
       } else if (!jobs.length) {
-        setStatus(remote ? "Saved on this device. Another tab also updated records. Reload to see them here." :
-          "Saved on this device.");
+        setStatus(conflictMessage ? "Conflicting edit held for review. " + conflictMessage : "Saved on this device.");
       }
     } catch (error) {
       setStatus(failure ? "Pending changes not saved. " + failure.message :
-        "Saved on this device. Reload to refresh the view. " + error.message);
+        "Could not refresh the view. Saved records and held edits can be reviewed after reloading. " + error.message);
     } finally {
       saving = false;
       if (!failure && jobs.length) void drain();
@@ -156,29 +192,55 @@ const ThorLocal = (() => {
   }
 
   function retry() {
-    if (failure?.name !== "ConflictError") void drain();
+    void drain();
   }
 
   async function reload() {
     if (saving) return;
-    if (jobs.length && !confirm("Discard the unsaved edits in this tab and load saved records? Export unsaved edits first if needed.")) return;
-    jobs = [];
-    failure = null;
-    remote = false;
-    if (!storage || !opened || legacyRaw !== null || legacyReadError) {
+    if (!storage || !opened || legacyReadError) {
       location.reload();
       return;
     }
     saving = true;
+    remote = false;
     try {
       await refresh();
-      setStatus("Loaded saved records on this device.");
-      renderPage();
+      await loadRejected();
+      refreshNeeded = false;
+      const latest = localStorage.getItem(scope);
+      await assessLegacy(latest);
+      staleLegacySource = localStorage.getItem(scope) !== latest;
+      setStatus(staleLegacySource ? "Legacy data changed again. Close old tabs and reload to review." :
+        legacyRaw !== null ? migrationError || "Legacy history found. Open Settings to back it up and review migration." :
+        "Loaded saved records on this device.");
+      if (!dirtyForm()) renderPage();
     } catch (error) {
+      refreshNeeded = true;
       setStatus("Could not reload saved records. " + error.message);
     } finally {
       saving = false;
-      if (jobs.length) void drain();
+      if (jobs.length && !failure) void drain();
+    }
+  }
+
+  async function dismissConflict(id) {
+    const item = rejected.get(id);
+    if (!item || saving) return;
+    if (!confirm("Keep the saved record and discard this held edit? Export unsaved edits first if you need a copy.")) return;
+    const updateView = retainView();
+    saving = true;
+    try {
+      await storage.dismissConflicts([id]);
+      rejected.delete(id);
+      await refresh();
+      await loadRejected();
+      setStatus("Held edit dismissed. Saved records were kept.");
+      updateView();
+    } catch (error) {
+      setStatus("Could not review the held edit. " + error.message);
+    } finally {
+      saving = false;
+      if (jobs.length && !failure) void drain();
     }
   }
 
@@ -195,6 +257,7 @@ const ThorLocal = (() => {
     }));
     renderedWorkout = {
       id: session?.id, proposedId: uuid(), slot, date, day,
+      lane: session?.slot ?? (session ? session.id : slot), reviewRevision: session?.revision ?? 0,
       name: session?.name ?? name, phase: session?.phase ?? phase, plan
     };
     const disabled = canWrite() ? "" : " disabled";
@@ -251,7 +314,10 @@ const ThorLocal = (() => {
       controls[3].checked = false;
       expectedInputs.set(controls[3], false);
     }
-    enqueue(() => storage.set(run, patch), { kind: "set", run, patch });
+    enqueue(run.lane, async () => {
+      const result = await storage.set(run, patch);
+      if (run.reviewRevision === result.previousRevision) run.reviewRevision = result.revision;
+    }, { kind: "set", run, patch });
   }
 
   function finish() {
@@ -260,20 +326,76 @@ const ThorLocal = (() => {
       setStatus("Check at least one finished set before completing a workout.");
       return;
     }
-    enqueue(() => storage.finish(run), { kind: "finish", run }, () => {
-      renderPage();
+    const controls = workoutInputs();
+    enqueue(run.lane, () => storage.finish(run), { kind: "finish", run }, () => {
+      if (renderedWorkout === run && workoutInputs() === controls && document.querySelector("#root .set")) renderPage();
       if (confirm("Workout saved on this device. Download a backup now?")) void backup();
     });
   }
 
-  function append(collection, data) {
-    const record = { id: uuid(), data, createdAt: new Date().toISOString() };
-    enqueue(() => storage.append(collection, record), { kind: collection, record }, renderPage);
+  function workoutInputs() {
+    return JSON.stringify(Array.from(document.querySelectorAll("#root .set input"), input =>
+      input.type === "checkbox" ? input.checked : input.value));
   }
 
-  function updateSettings(data) {
+  function refreshSubmittedForm(form) {
+    const fields = JSON.stringify([...new FormData(form)]);
+    return () => {
+      if (form.isConnected && JSON.stringify([...new FormData(form)]) === fields) renderPage();
+    };
+  }
+
+  function append(collection, data, form) {
+    const record = { id: uuid(), data, createdAt: new Date().toISOString() };
+    enqueue(record.id, () => storage.append(collection, record), { kind: collection, record }, refreshSubmittedForm(form));
+  }
+
+  function updateSettings(data, form) {
     const changes = Object.entries(data).map(([id, change]) => ({ id, ...change }));
-    enqueue(() => storage.settings(changes), { kind: "settings", changes }, renderPage);
+    enqueue("settings", () => storage.settings(changes), { kind: "settings", changes }, refreshSubmittedForm(form));
+  }
+
+  async function assessLegacy(raw) {
+    if (legacyRaw !== raw) backupStarted = false;
+    legacyRaw = raw;
+    migration = null;
+    migrationError = null;
+    if (raw === null) return;
+    try {
+      migration = await ThorStorage.prepareLegacy(raw, scope, exercises);
+      if (current.records.archives.some(archive => archive.id === migration.id)) {
+        legacyRaw = null;
+        migration = null;
+      }
+    } catch (error) {
+      const recovery = await ThorStorage.recoveryArchive(raw, scope);
+      if (current.records.archives.some(archive => archive.id === recovery.id && archive.raw === raw)) {
+        legacyRaw = null;
+      } else {
+        migrationError = error.message;
+      }
+    }
+  }
+
+  function retainView() {
+    const root = document.getElementById("root");
+    const section = root.firstElementChild;
+    const fields = fieldState(root);
+    const alreadyDirty = dirtyForm();
+    return () => {
+      if (!alreadyDirty && root.firstElementChild === section && fieldState(root) === fields) renderPage();
+    };
+  }
+
+  function fieldState(root) {
+    return JSON.stringify([...root.querySelectorAll("input:not([type=file]), textarea, select")].map(input =>
+      input.type === "checkbox" || input.type === "radio" ? input.checked : input.value));
+  }
+
+  function dirtyForm() {
+    return [...document.querySelectorAll("#root form input, #root form textarea")].some(input =>
+      input.type === "checkbox" || input.type === "radio" ? input.checked !== input.defaultChecked :
+        input.value !== input.defaultValue);
   }
 
   function migrationPanel() {
@@ -299,21 +421,39 @@ const ThorLocal = (() => {
   async function migrate() {
     if (!migration || !backupStarted || saving) return;
     if (!confirm("Confirm that you saved the original backup and closed older Project THOR tabs. Migrate this profile?")) return;
+    const updateView = retainView();
     saving = true;
     setStatus("Migrating locally…");
     try {
-      if (localStorage.getItem(scope) !== legacyRaw) throw new Error("Legacy data changed. Reload and back up the latest copy.");
-      await storage.importBackup(migration.backup, migration.id);
-      await refresh();
-      legacyRaw = null;
-      migration = null;
-      channel?.postMessage("committed");
-      setStatus("Legacy history migrated locally. Original browser data is available for rollback.");
-      renderPage();
+      const reviewed = legacyRaw;
+      if (localStorage.getItem(scope) !== reviewed) {
+        staleLegacySource = true;
+        throw new Error("Legacy data changed. Reload and back up the latest copy.");
+      }
+      await storage.importLegacy(migration, exercises);
+      await afterImport(reviewed, "Legacy history migrated locally. Original browser data is available for rollback.", updateView);
     } catch (error) {
       setStatus("Migration could not complete. " + error.message);
     } finally {
       saving = false;
+    }
+  }
+
+  async function afterImport(reviewed, success, updateView) {
+    try {
+      await refresh();
+      const latest = localStorage.getItem(scope);
+      await assessLegacy(latest);
+      staleLegacySource = localStorage.getItem(scope) !== latest;
+      const changed = staleLegacySource || (latest !== reviewed && legacyRaw !== null);
+      const issues = legacyIssues().length;
+      setStatus(changed ? "Reviewed snapshot committed. Legacy data changed during import. Back up and review the latest snapshot." :
+        success + (issues ? " Review legacy overlaps in Settings. Original records were archived." : ""));
+      notifySaved();
+      updateView();
+    } catch (error) {
+      refreshNeeded = true;
+      setStatus("Import committed. Could not refresh this view. Reload to verify the saved history. " + error.message);
     }
   }
 
@@ -335,7 +475,7 @@ const ThorLocal = (() => {
   function exportUnsaved() {
     download(JSON.stringify({
       format: "project-thor-unsaved-edits", scope,
-      edits: jobs.map(job => job.details)
+      edits: [...rejected.values()].map(item => ({ ...item.details, reason: item.message })).concat(jobs.map(job => job.details))
     }, null, 2), scope + "-unsaved.json", "application/json");
   }
 
@@ -348,6 +488,7 @@ const ThorLocal = (() => {
       setStatus("Finish or recover pending edits before importing a backup.");
       return;
     }
+    const reviewed = legacyRaw, updateView = retainView();
     saving = true;
     try {
       const raw = await file.text();
@@ -371,19 +512,9 @@ const ThorLocal = (() => {
           snapshot.records.archives.push(archive);
         }
       }
-      await storage.importBackup(snapshot, legacy?.id);
-      await refresh();
-      if (recover) {
-        legacyRaw = null;
-        migrationError = null;
-      }
-      if (migration && current.records.archives.some(archive => archive.id === migration.id)) {
-        legacyRaw = null;
-        migration = null;
-      }
-      channel?.postMessage("committed");
-      setStatus("Backup restored locally. Existing records were preserved.");
-      renderPage();
+      if (legacy) await storage.importLegacy(legacy, exercises);
+      else await storage.importBackup(snapshot);
+      await afterImport(reviewed, "Backup restored locally. Existing records were preserved.", updateView);
     } catch (error) {
       setStatus("Backup import could not complete. " + error.message);
     } finally {
@@ -392,13 +523,28 @@ const ThorLocal = (() => {
     }
   }
 
-  const panel = () => migrationPanel() + '<section><h2>Privacy &amp; backup</h2>' +
+  function recoveryPanel() {
+    const edits = [...rejected.values()].map(item => {
+      const { details } = item;
+      const label = details.run?.date ? details.run.date + " · " + details.run.name : details.kind;
+      const attempt = details.patch ? " Attempted " + details.patch.field + " = " + JSON.stringify(details.patch.value) + "." : "";
+      return '<li><strong>' + escaped(label) + '</strong> · ' + escaped(item.message + attempt) +
+        ' <button onclick="ThorLocal.dismissConflict(\'' + escaped(item.id) + '\')">Keep saved record</button></li>';
+    });
+    const issues = legacyIssues();
+    return (edits.length ? '<section><h2>Unresolved edits</h2><p>These edits are held separately from saved records. Export them before dismissing an edit you want to re-enter.</p><ul>' +
+      edits.join("") + '</ul></section>' : "") +
+      (issues.length ? '<section><h2>Legacy overlaps to review</h2><p>Saved history was kept. Download the archived sources from backup settings to review differing records.</p><ul>' +
+        issues.map(issue => '<li>' + escaped(issue.label + " · " + issue.reason) + '</li>').join("") + '</ul></section>' : "");
+  }
+
+  const panel = () => migrationPanel() + recoveryPanel() + '<section><h2>Privacy &amp; backup</h2>' +
     '<p>Records are stored on this device. Export backups before clearing browser data or switching profiles.</p>' +
     '<button class="gold" onclick="ThorLocal.backup()">Export JSON backup</button> ' +
     '<button onclick="csv()">Export workout CSV</button>' +
     (current?.records.archives.length ? ' <button onclick="ThorLocal.exportArchived()">Download archived legacy data</button>' : '') +
     '<p><label>Import JSON backup <input type="file" accept=".json,.txt" onchange="ThorLocal.restore(event)"></label></p></section>';
 
-  return { init, panel, editor, edit, finish, append, updateSettings, retry, reload, downloadLegacy,
+  return { init, panel, editor, edit, finish, append, updateSettings, retry, reload, dismissConflict, downloadLegacy,
     migrate, backup, exportArchived, exportUnsaved, restore, status: showStatus, canWrite };
 })();
