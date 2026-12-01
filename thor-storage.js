@@ -2,12 +2,12 @@
 
 const ThorStorage = (() => {
   const VERSION = 1;
-  const DATABASE_VERSION = 3;
+  const DATABASE_VERSION = 4;
   const DATABASE = "project-thor-records";
-  const stores = ["sessions", "entries", "preferences", "archives"];
+  const stores = ["sessions", "entries", "preferences", "archives", "coaching"];
   const collections = ["meals", "walks", "measurements", "checkins"];
   const keys = ["thor-app-v1", "thor-phase1-v1"];
-  const fields = ["w", "r", "rir", "done"];
+  const fields = ["w", "r", "rir", "done", "rpe", "skipped"];
   const uuid = () => crypto.randomUUID();
   const isoDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -15,8 +15,9 @@ const ThorStorage = (() => {
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const numeric = value => typeof value === "number" && Number.isFinite(value);
   const numberOrNull = value => value === "" || value == null ? null : Number(value);
-  const populated = row => fields.some(field => field === "done" ? row[field] === true : row[field] != null);
-  const blank = field => field === "done" ? false : null;
+  const booleanField = field => field === "done" || field === "skipped";
+  const populated = row => fields.some(field => booleanField(field) ? row[field] === true : row[field] != null);
+  const blank = field => booleanField(field) ? false : null;
   const equivalent = (a, b) => canonical(a) === canonical(b);
 
   function canonical(value) {
@@ -52,6 +53,9 @@ const ThorStorage = (() => {
         cloud.createIndex("conflicts", ["scope", "hasConflict"]);
         cloud.createIndex("deferred", ["scope", "waiting"]);
         opening.result.createObjectStore("cloudMeta", { keyPath: "id" });
+      }
+      if (event.oldVersion > 0 && event.oldVersion < 4) {
+        opening.result.createObjectStore("coaching", { keyPath: ["scope", "id"] }).createIndex("scope", "scope");
       }
       if (event.oldVersion !== 0) return;
       for (const name of stores) {
@@ -129,20 +133,35 @@ const ThorStorage = (() => {
         const records = await local(names, "readonly", tables => Promise.all(
           names.map(async name => [name, (await list(tables[name])).map(({ scope, ...record }) => record)])
         ));
-        return { format: "project-thor-backup", schemaVersion: VERSION, scope, records: Object.fromEntries(records) };
+        return { format: "project-thor-backup", schemaVersion: VERSION, scope, records: Object.fromEntries(records.filter(([name, values]) => name !== "coaching" || values.length)) };
+      },
+
+      async coach(action) {
+        return local(["coaching"], "readwrite", async ({ coaching }) => {
+          const records = await list(coaching);
+          const changes = ThorCoachingData.apply(records, action);
+          for (const change of changes) await put(coaching, change);
+        });
       },
 
       async set(run, edit) {
-        return local(["sessions"], "readwrite", async tables => {
+        return local(["sessions", "coaching"], "readwrite", async tables => {
           const { sessions } = tables;
           const saved = run.id
             ? await get(sessions, run.id)
             : await request(sessions.index("slot").get([scope, run.slot]));
           if (run.id && !saved) throw conflict("This workout is no longer available.");
+          if (!saved) {
+            const schedule = await get(tables.coaching, "schedule-" + ThorCoachingData.monday(run.date));
+            if ((schedule?.proposalId ?? null) !== (run.prescriptionId ?? null)) {
+              throw conflict("The prescription changed. Reload and open this workout again.");
+            }
+          }
           const session = saved || {
             id: run.proposedId, slot: run.slot, date: run.date, day: run.day,
             name: run.name, phase: run.phase, plan: run.plan, rows: [],
-            status: "in-progress", createdAt: new Date().toISOString()
+            status: "in-progress", createdAt: new Date().toISOString(),
+            ...(run.prescriptionId ? { prescriptionId: run.prescriptionId } : {})
           };
           if (!equivalent(session.plan, run.plan)) {
             throw conflict("Another tab started this workout with a different prescription. Reopen the saved workout.");
@@ -152,22 +171,26 @@ const ThorStorage = (() => {
           const row = session.rows.find(row => row.group === edit.group && row.set === edit.set) || {
             id: uuid(), group: edit.group, set: edit.set, w: null, r: null, rir: null, done: false
           };
-          if (row[edit.field] !== edit.expected && row[edit.field] !== edit.value) {
+          if (edit.field === "rpe") assert(edit.value === null || numeric(edit.value) && edit.value >= 1 && edit.value <= 10, "RPE must be between 1 and 10.");
+          if (edit.field === "skipped" && edit.value && row.done) throw conflict("A completed set must be unchecked before marking it skipped.");
+          const recorded = row[edit.field] ?? blank(edit.field);
+          if (recorded !== edit.expected && recorded !== edit.value) {
             throw conflict("Another tab changed this set field. Reload saved records before editing it again.");
           }
           const previousRevision = session.revision ?? 0;
-          if (saved && row[edit.field] === edit.value) return { previousRevision, revision: previousRevision };
+          if (saved && recorded === edit.value) return { previousRevision, revision: previousRevision };
           if (edit.field === "done" && edit.value && (row.w === null || !(row.r > 0))) {
             throw new Error("Enter a weight and at least one rep before checking off this set.");
           }
           if (edit.field === "done" && edit.value && (row.w !== edit.context.w || row.r !== edit.context.r)) {
             throw conflict("Another tab changed the weight or reps for this set. Reload before checking it off.");
           }
-          if (row.done && !edit.context.done &&
-            (edit.field === "w" && edit.value === null || edit.field === "r" && !(edit.value > 0))) {
+          if ((edit.field === "w" && edit.value === null || edit.field === "r" && !(edit.value > 0)) &&
+            row.done && !edit.context.done) {
             throw conflict("Another tab checked off this set. Reload before clearing it.");
           }
           row[edit.field] = edit.value;
+          if (edit.field === "done" && edit.value && row.skipped) row.skipped = false;
           if (row.w === null || !(row.r > 0)) row.done = false;
           if (!session.rows.includes(row)) session.rows.push(row);
           if (!session.rows.some(row => row.done)) session.status = "in-progress";
@@ -285,7 +308,7 @@ const ThorStorage = (() => {
         }
       }
       for (const name of stores) {
-        for (const record of records[name]) {
+        for (const record of records[name] ?? []) {
           const old = await get(tables[name], record.id);
           if (old) {
             const { scope, ...existing } = old;
@@ -344,7 +367,7 @@ const ThorStorage = (() => {
       backup.scope === scope && object(backup.records), "Unsupported backup version or Project THOR profile.");
     const setIds = new Set();
     for (const store of stores) {
-      const records = backup.records[store];
+      const records = store === "coaching" ? backup.records.coaching ?? [] : backup.records[store];
       assert(Array.isArray(records), "Backup is missing " + store + ".");
       const ids = new Set();
       for (const record of records) {
@@ -357,6 +380,7 @@ const ThorStorage = (() => {
             setIds.add(row.id);
           }
         }
+        if (store === "coaching") ThorCoach.assertBackupRecord(record);
         if (store === "entries") validateEntry(record);
         if (store === "preferences") validatePreference(record);
         if (store === "archives") {
@@ -392,12 +416,23 @@ const ThorStorage = (() => {
       typeof session.createdAt === "string" && typeof session.updatedAt === "string" &&
       (session.revision === undefined || Number.isSafeInteger(session.revision) && session.revision >= 0 && session.revision < Number.MAX_SAFE_INTEGER) &&
       ["in-progress", "complete"].includes(session.status) &&
+      (session.prescriptionId === undefined || identifier(session.prescriptionId)) &&
       (session.slot === undefined || session.slot === session.date + "-" + session.day) &&
       Array.isArray(session.plan) && Array.isArray(session.rows), "Invalid workout session.");
     for (const group of session.plan) {
       assert(object(group) && typeof group.exercise === "string" && typeof group.range === "string" &&
         Array.isArray(group.numbers) && group.numbers.length && new Set(group.numbers).size === group.numbers.length &&
         group.numbers.every(n => Number.isSafeInteger(n) && n > 0), "Invalid workout prescription.");
+      if (group.targets !== undefined) {
+        assert(typeof group.exerciseId === "string" && Array.isArray(group.targets) &&
+          group.targets.length === group.numbers.length && group.targets.every((target, index) =>
+            object(target) && target.ordinal === group.numbers[index] && object(target.reps) &&
+            Number.isSafeInteger(target.reps.min) && Number.isSafeInteger(target.reps.max) &&
+            target.reps.min > 0 && target.reps.max >= target.reps.min &&
+            (target.load === null || object(target.load) && numeric(target.load.value) &&
+              target.load.unit === "lb" && typeof target.load.convention === "string")),
+        "Invalid saved coaching targets.");
+      }
     }
     const ids = new Set();
     const positions = new Set();
@@ -406,7 +441,8 @@ const ThorStorage = (() => {
       assert(object(row) && identifier(row.id) && !ids.has(row.id) && !positions.has(pos) &&
         Number.isInteger(row.group) && session.plan[row.group]?.numbers.includes(row.set) &&
         ["w", "r", "rir"].every(field => row[field] === null || numeric(row[field])) &&
-        typeof row.done === "boolean", "Invalid workout set.");
+        typeof row.done === "boolean" && (row.skipped === undefined || typeof row.skipped === "boolean" && !(row.skipped && row.done)) &&
+        (row.rpe == null || numeric(row.rpe) && row.rpe >= 1 && row.rpe <= 10), "Invalid workout set.");
       ids.add(row.id);
       positions.add(pos);
     }

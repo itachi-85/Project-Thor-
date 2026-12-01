@@ -100,7 +100,7 @@ async function runSqlTests() {
 
 async function runFixture() {
   const fileNames = ["index.html", "phase1.html", "thor-local.js", "thor-storage.js", "thor-sync-storage.js",
-    "thor-cloud.js", "thor-offline.js", "thor-sw.js"];
+    "thor-cloud.js", "thor-offline.js", "thor-sw.js", "thor-coaching-data.js", "thor-coach.js", "coaching/coaching-exchange-v1.schema.json", "coaching/prescription-proposal-v1.schema.json"];
   const assets = new Map(await Promise.all(fileNames.map(async file =>
     ["/" + file, await readFile(new URL("../" + file, import.meta.url))])));
   assets.set("/", assets.get("/index.html"));

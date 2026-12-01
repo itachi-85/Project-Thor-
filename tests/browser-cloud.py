@@ -126,6 +126,13 @@ def main():
         nav(a, "workouts")
         date(a, D1)
         seed_set(a, 80)
+        a.locator(".item").first.get_by_text("Set effort and skips").click()
+        rpe = a.get_by_label("Set 1 RPE", exact=True).first
+        rpe.fill("8.5")
+        rpe.blur()
+        settled(a)
+        a.get_by_label("Skip set 2", exact=True).first.check()
+        settled(a)
         first = tracked(a, D1)
         nav(a, "nutrition")
         put_form(a, 'form[onsubmit="meal(event)"]', {"date": D1, "name": "Synthetic meal", "cal": 500, "p": 20, "c": 50, "f": 12})
@@ -194,7 +201,9 @@ def main():
         upload_confirmed(b)
         restored = tracked(b, D1)
         assert restored["id"] == first["id"] and restored["plan"] == first["plan"]
-        assert restored["rows"][0] == first["rows"][0]
+        assert sorted(restored["rows"], key=lambda row: row["set"]) == sorted(first["rows"], key=lambda row: row["set"])
+        assert any(row.get("rpe") == 8.5 for row in restored["rows"])
+        assert any(row.get("skipped") is True for row in restored["rows"])
         assert {entry["collection"] for entry in snapshot(b)["entries"]} == {"meals", "checkins"}
         assert tracked(b, D2)["rows"][0]["id"] == offline_record["rows"][0]["id"]
         print("PASS Browser new device recovers workout plans, set IDs, nutrition and check-ins", flush=True)

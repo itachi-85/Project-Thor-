@@ -1,0 +1,457 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "prescription-proposal-v1",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "project-thor-prescription-proposal"
+    },
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "proposalId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "basedOn": {
+      "type": "object",
+      "properties": {
+        "packetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "subjectRef": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dataAsOf": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "catalogRevision": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "appliedPrescription": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "packetId",
+        "subjectRef",
+        "dataAsOf",
+        "catalogRevision",
+        "appliedPrescription"
+      ],
+      "additionalProperties": false
+    },
+    "period": {
+      "type": "object",
+      "properties": {
+        "startDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "endDateExclusive": {
+          "type": "string",
+          "format": "date"
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "startDate",
+        "endDateExclusive",
+        "timeZone"
+      ],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1500
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 800
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "exerciseId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "sets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Target"
+                  },
+                  "maxItems": 30
+                },
+                "progressionTarget": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 600
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "exerciseId",
+                "sets",
+                "progressionTarget"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 30
+          }
+        },
+        "required": [
+          "ref",
+          "date",
+          "label",
+          "rationale",
+          "exercises"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 7
+    },
+    "cardio": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sessionsPerWeek": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21
+            },
+            "minutesPerSession": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 240
+            },
+            "guidance": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "sessionsPerWeek",
+            "minutesPerSession",
+            "guidance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nutrition": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "energyKcal": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proteinG": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "carbohydrateG": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fatG": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "guidance": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "energyKcal",
+            "proteinG",
+            "carbohydrateG",
+            "fatG",
+            "guidance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Decision"
+      },
+      "maxItems": 90
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "proposalId",
+    "basedOn",
+    "period",
+    "summary",
+    "sessions",
+    "cardio",
+    "nutrition",
+    "decisions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Target": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "kind": {
+          "enum": [
+            "warmup",
+            "working",
+            "backoff",
+            "other"
+          ]
+        },
+        "reps": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "counting": {
+              "enum": [
+                "total",
+                "each_side"
+              ]
+            }
+          },
+          "required": [
+            "min",
+            "max",
+            "counting"
+          ],
+          "additionalProperties": false
+        },
+        "load": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 3000
+                },
+                "unit": {
+                  "enum": [
+                    "lb"
+                  ]
+                },
+                "convention": {
+                  "enum": [
+                    "total",
+                    "per_hand",
+                    "machine_indicated",
+                    "added_to_bodyweight",
+                    "assistance"
+                  ]
+                }
+              },
+              "required": [
+                "value",
+                "unit",
+                "convention"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetRpe": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetRir": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1800
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ordinal",
+        "kind",
+        "reps",
+        "load",
+        "targetRpe",
+        "targetRir",
+        "restSeconds"
+      ],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "exerciseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+        },
+        "action": {
+          "enum": [
+            "INCREASE",
+            "MAINTAIN",
+            "REDUCE",
+            "REPLACE",
+            "INVESTIGATE"
+          ]
+        },
+        "replacementExerciseId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "evidenceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "maxItems": 30
+        }
+      },
+      "required": [
+        "exerciseId",
+        "action",
+        "replacementExerciseId",
+        "rationale",
+        "evidenceIds"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

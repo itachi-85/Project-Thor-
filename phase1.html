@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111827"><meta name="apple-mobile-web-app-capable" content="yes"><title>Project Thor — Phase 1</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0b101a;color:#f1f4fa;font:15px system-ui,-apple-system,sans-serif}main{max-width:1050px;margin:auto;padding:15px 15px 65px}header{padding:24px 18px;border-radius:18px;background:linear-gradient(130deg,#683f21,#242b3f 75%);margin-bottom:15px}h1{font-size:27px;margin:5px 0}h2{font-size:18px;margin:0 0 12px}p{color:#b9c8d7}small,.muted{color:#a7b9ce}nav{position:sticky;top:0;background:#0b101af2;display:flex;overflow-x:auto;gap:7px;padding:12px 0;z-index:10}button{background:#243249;color:white;border:1px solid #45536a;padding:10px 14px;border-radius:10px;font-weight:650;cursor:pointer;white-space:nowrap}button.sel,.gold{background:#f6a849!important;color:#17130f!important;border-color:#f6a849}section{background:#192333;border:1px solid #344152;padding:16px;border-radius:15px;margin-bottom:13px}.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tiles section{min-width:0}.number{font-size:27px;font-weight:850;color:#f6a849}.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.days{display:flex;overflow-x:auto;gap:6px;margin-bottom:15px}.days button{flex:1}.item{border-top:1px solid #3a4859;padding:14px 0}.set{display:grid;grid-template-columns:26px 1fr 1fr 1fr 30px;gap:6px;align-items:center;margin:7px 0}input,select,textarea{background:#0e1725;color:white;border:1px solid #506076;padding:10px;border-radius:8px;width:100%;min-width:0;font:inherit}input[type=checkbox]{width:20px;height:20px}.weightrec{margin:7px 0 12px;padding:9px 10px;border-left:3px solid #f6a849;background:#f6a84911;border-radius:5px}.weightrec strong{display:block;color:#f6c47a;font-size:14px}.weightrec small{display:block;margin-top:4px;font-size:12px;line-height:1.4;color:#d2d7df}.fields{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}label{display:block;color:#b9cadc;font-size:12px;margin:8px 0 4px}.bar{height:8px;background:#0d1420;border-radius:8px;overflow:hidden;margin:6px 0 12px}.bar span{display:block;background:#f6a849;height:100%}.entry{padding:9px 0;border-bottom:1px solid #344152}.callout{border-left:3px solid #f6a849;padding:11px;background:#f6a84912;border-radius:4px;margin:12px 0}.entry button{max-width:100%;white-space:normal;text-align:left}.danger{color:#ffb6b6}@media(max-width:660px){.tiles{grid-template-columns:repeat(2,1fr)}.fields{grid-template-columns:repeat(2,1fr)}.set{gap:3px}.set input{padding:7px 4px;font-size:13px}}
+.coach button{white-space:normal}.coach details{margin:8px 0}.coach label{font-size:14px}.coach input[type=checkbox]{vertical-align:middle}
 </style></head><body><main><header><small>⚡ CAMERA READY • JUNE 2027</small><h1>PROJECT THOR · PHASE 1</h1><div>Full muscles · Smaller waist · Strength preserved</div></header><nav id="nav"></nav><div id="storage-alert" class="danger" role="alert"></div><div id="root">Loading Project Thor…</div><small>Records are saved on this device. Export regular backups to protect your history.</small></main>
 
 <script src="thor-config.js"></script>
@@ -9,6 +10,8 @@
 <script src="thor-storage.js"></script>
 <script src="thor-cloud.js"></script>
 <script src="thor-offline.js" defer></script>
+<script src="thor-coaching-data.js"></script>
+<script src="thor-coach.js"></script>
 <script src="thor-local.js"></script>
 <script>
 "use strict";
@@ -20,7 +23,7 @@ const EX=[
 ["Delts + Arms B",[["Syedee shoulder press machine",2,"8–12"],["Cable lateral raise",3,"12–20"],["EZ-bar curl",3,"6–10"],["Overhead cable triceps extension",3,"10–15"],["Cable curl",2,"10–15"],["Rear-delt cable fly",2,"15–20"],["Standing calf raise",2,"12–20"],["Standing cable crunch (light)",3,"10–15"],["Pallof press (light)",2,"12/side"]]],
 ["Optional recovery walk",[]],
 ["Rest",[]]];
-const TABS=[["dashboard","🏠 Dashboard"],["workouts","🏋️ Workouts"],["nutrition","🥩 Nutrition"],["cardio","🚶 Cardio"],["measure","📏 Measurements"],["checkin","📋 Check-in"],["roadmap","🗓️ Roadmap"],["settings","⚙️ Settings"]];
+const TABS=[["dashboard","🏠 Dashboard"],["workouts","🏋️ Workouts"],["nutrition","🥩 Nutrition"],["cardio","🚶 Cardio"],["measure","📏 Measurements"],["checkin","📋 Check-in"],["coach","Coaching"],["roadmap","🗓️ Roadmap"],["settings","⚙️ Settings"]];
 const DEF={start:"2026-11-23",targets:{cal:2205,p:190,c:215,f:65},baseline:{weight:0,waist:0,neck:0},workouts:[],meals:[],walks:[],measurements:[],checkins:[],drafts:{},selected:0};
 const db = structuredClone(DEF);
 let tab="dashboard";
@@ -34,18 +37,21 @@ function go(t){tab=t;render();scrollTo(0,0)}
 function render(){
 ThorLocal.status();
 $("nav").innerHTML=TABS.map(([id,label])=>'<button class="'+(tab===id?"sel":"")+'" onclick="go(\''+id+'\')">'+label+'</button>').join("");
-$("root").innerHTML=({dashboard,workouts,nutrition,cardio,measure,checkin,roadmap,settings})[tab]();
+$("root").innerHTML=({dashboard,workouts,nutrition,cardio,measure,checkin,coach:ThorCoach.panel,roadmap,settings})[tab]();
 ThorCloud.paint();
 }
 function dashboard(){const totals=sum(),start=new Date(db.start+"T00:00:00"),wk=Math.max(1,Math.min(28,Math.floor((new Date(date()+"T00:00:00")-start)/604800000)+1));
-return '<div class="tiles"><section><small>PROTOCOL</small><div class="number">Week '+wk+'</div><small>of 28 · '+esc(currentPhase().label)+'</small></section><section><small>WEIGHT</small><div class="number">'+esc(recent(db.measurements,"weight",db.baseline.weight))+' lb</div><small>start '+db.baseline.weight+'</small></section><section><small>WAIST</small><div class="number">'+esc(recent(db.measurements,"waist",db.baseline.waist))+'″</div><small>start '+db.baseline.waist+'″</small></section><section><small>LOGGED SESSIONS</small><div class="number">'+db.workouts.length+'</div></section></div><section><h2>Today’s fueling</h2><b>'+Math.round(totals.cal)+' / '+db.targets.cal+' kcal</b>'+bar(totals.cal,db.targets.cal)+'<b>'+Math.round(totals.p)+' / '+db.targets.p+' g protein</b>'+bar(totals.p,db.targets.p)+'<button class="gold" onclick="go(\'nutrition\')">Log a meal</button></section><section><h2>Today’s mission</h2><p>'+esc(phaseExercise((new Date().getDay()+6)%7)[0])+'</p><button class="gold" onclick="selectToday()">Open today’s workout</button><div class="callout"><strong>Current physique priorities:</strong> 1) gradual waist reduction, 2) upper-chest and shoulder definition, 3) lat width and rear delts, 4) full arms, traps and forearms. Current photos show meaningful muscle mass already; do not chase rapid scale loss. Photos cannot reliably establish body-fat percentage.</div><div class="callout">Council directive: no crash diets, water cuts or needless depletion. Keep performance, carbohydrates, hydration and recovery high enough to protect muscle fullness. Check waist weekly and compare photos every 4 weeks.</div></section>'}
+return ThorCoach.recommendations(date())+'<div class="tiles"><section><small>PROTOCOL</small><div class="number">Week '+wk+'</div><small>of 28 · '+esc(currentPhase().label)+'</small></section><section><small>WEIGHT</small><div class="number">'+esc(recent(db.measurements,"weight",db.baseline.weight))+' lb</div><small>start '+db.baseline.weight+'</small></section><section><small>WAIST</small><div class="number">'+esc(recent(db.measurements,"waist",db.baseline.waist))+'″</div><small>start '+db.baseline.waist+'″</small></section><section><small>LOGGED SESSIONS</small><div class="number">'+db.workouts.length+'</div></section></div><section><h2>Today’s fueling</h2><b>'+Math.round(totals.cal)+' / '+db.targets.cal+' kcal</b>'+bar(totals.cal,db.targets.cal)+'<b>'+Math.round(totals.p)+' / '+db.targets.p+' g protein</b>'+bar(totals.p,db.targets.p)+'<button class="gold" onclick="go(\'nutrition\')">Log a meal</button></section><section><h2>Today’s mission</h2><p>'+esc(ThorCoach.training(date())?.name??phaseExercise((new Date().getDay()+6)%7)[0])+'</p><button class="gold" onclick="selectToday()">Open today’s workout</button><div class="callout"><strong>Current physique priorities:</strong> 1) gradual waist reduction, 2) upper-chest and shoulder definition, 3) lat width and rear delts, 4) full arms, traps and forearms. Current photos show meaningful muscle mass already; do not chase rapid scale loss. Photos cannot reliably establish body-fat percentage.</div><div class="callout">Council directive: no crash diets, water cuts or needless depletion. Keep performance, carbohydrates, hydration and recovery high enough to protect muscle fullness. Check waist weekly and compare photos every 4 weeks.</div></section>'}
 function selectToday(){
  selectedWorkoutDate=date();
  db.selected=(new Date().getDay()+6)%7;
  selectedSessionId=null;
  go("workouts");
 }
-function choose(day){db.selected=day;selectedSessionId=null;render()}
+function choose(day){
+ if(ThorCoach.training(selectedWorkoutDate))selectedWorkoutDate=ThorCoachingData.offset(ThorCoachingData.monday(selectedWorkoutDate),day);
+ db.selected=day;selectedSessionId=null;render()
+}
 let selectedWorkoutDate=date(), selectedSessionId=null;
 function chooseWorkoutDate(value){
  if(!ThorStorage.isoDate(value))return;
@@ -58,21 +64,22 @@ function openStored(id){
  render();window.scrollTo(0,0)
 }
 function workouts(){
- const day=db.selected,[name,template]=phaseExercise(day);
+ const assigned=ThorCoach.training(selectedWorkoutDate);
+ const day=assigned?.day??db.selected,[name,template]=phaseExercise(day);
  const view=ThorLocal.editor({
   date:selectedWorkoutDate,day,id:selectedSessionId,name,phase:currentPhase().label,template,
-  suggestion,placeholder:suggestedPlaceholder
+  assigned,suggestion,placeholder:suggestedPlaceholder
  });
  const tracked=db.workouts.slice().sort((a,b)=>b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt));
  return '<section><h2>Training command center</h2><p class="muted">Changes save on this device. Open Settings for backups and recovery.</p>'+
   '<div class="flex"><label>Workout date <input aria-label="Workout date" type="date" value="'+esc(selectedWorkoutDate)+
   '" onchange="chooseWorkoutDate(this.value)"></label><button onclick="chooseWorkoutDate(date())">Today</button></div>'+
-  '<div class="callout"><strong>Abs protocol:</strong> Tue: standing cable crunch 3 × 12–15; Wed: light Pallof press 3 × 10–12/side; Fri: standing cable crunch 3 × 10–15 and Pallof press 2 × 12/side. Begin light, breathe normally, avoid excessive bracing and discontinue any movement provoking fissure pain or bleeding. No leg raises.</div>'+
-  '<div class="callout">Cable and machine weights are equipment-specific. Warm up and leave 2–3 RIR. Avoid straining or training through fissure symptoms.</div>'+
+  (view.personalized ? '' : '<div class="callout"><strong>Abs protocol:</strong> Tue: standing cable crunch 3 × 12–15; Wed: light Pallof press 3 × 10–12/side; Fri: standing cable crunch 3 × 10–15 and Pallof press 2 × 12/side. Begin light, breathe normally, avoid excessive bracing and discontinue any movement provoking fissure pain or bleeding. No leg raises.</div>'+
+  '<div class="callout">Cable and machine weights are equipment-specific. Warm up and leave 2–3 RIR. Avoid straining or training through fissure symptoms.</div>')+
   '<div class="days">'+["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((label,i)=>
     '<button class="'+(i===day?"sel":"")+'" onclick="choose('+i+')">'+label+'</button>').join("")+'</div>'+
   '<h2>'+esc(view.name)+'</h2>'+(view.phase?'<p class="muted">'+esc(view.phase)+'</p>':'')+
-  '<p>Main lifting days 60–75 min. Start with 2–3 reps in reserve. Rest 2–3 min for compounds and 60–90 sec for accessories.</p>'+
+  (view.personalized ? '' : '<p>Main lifting days 60–75 min. Start with 2–3 reps in reserve. Rest 2–3 min for compounds and 60–90 sec for accessories.</p>')+
   view.html+'</section><section><h2>Previous entries and recovery</h2>'+
   '<p class="muted">Tap any workout to reopen its stored prescription and sets, including unfinished sessions.</p>'+
   tracked.map(item=>'<div class="entry"><button onclick="openStored(\''+item.id+'\')">'+esc(item.date)+' · '+
@@ -87,7 +94,7 @@ function inputs(spec){
 }
 function nutrition(){let t=sum();return '<div class="tiles">'+[["Calories","cal","kcal"],["Protein","p","g"],["Carbs","c","g"],["Fat","f","g"]].map(([label,key,u])=>'<section><small>'+label+'</small><div class="number">'+Math.round(t[key])+'</div><small>/ '+db.targets[key]+' '+u+'</small>'+bar(t[key],db.targets[key])+'</section>').join("")+'</div><section><h2>Log food</h2><form onsubmit="meal(event)">'+inputs([["date","Date","date",date()],["name","Food","text",""],["cal","Calories","number",""],["p","Protein g","number",""],["c","Carbs g","number",""],["f","Fat g","number",""]])+'<p><button class="gold">Save meal</button></p></form><div class="callout">For the first 14 days log ~2,205 kcal accurately, with 190 g protein, 215 g carbohydrate and 65 g fat. Include oils, snacks and weekends. Then use 7-day weight and waist trends to adjust.</div></section><section><h2>Recent meals</h2>'+db.meals.slice(-15).reverse().map(x=>'<div class="entry">'+esc(x.date)+' · <strong>'+esc(x.name)+'</strong> · '+x.cal+' kcal · '+x.p+'P '+x.c+'C '+x.f+'F</div>').join("")+'</section>'}
 function meal(e){e.preventDefault();let f=new FormData(e.target),o={date:f.get("date"),name:f.get("name")};for(let k of ["cal","p","c","f"])o[k]=num(f.get(k));ThorLocal.append("meals",o,e.target)}
-function cardio(){return '<section><h2>Cardio & recovery log</h2><p>Begin with 2–3 easy walks of 15–20 minutes as tolerated; increase gradually from 4,000 daily steps without provoking symptoms.</p><form onsubmit="walk(event)">'+inputs([["date","Date","date",date()],["minutes","Minutes","number",20],["sleep","Sleep hours","number",7],["recovery","Recovery 1–5","number",3]])+'<label>Notes / symptoms (optional)</label><textarea name="notes" rows="2"></textarea><p><button class="gold">Save recovery</button></p></form></section><section><h2>Recent cardio</h2>'+db.walks.slice(-15).reverse().map(x=>'<div class="entry"><strong>'+esc(x.date)+' · '+esc(x.minutes)+' min</strong> · sleep '+esc(x.sleep)+' h · recovery '+esc(x.recovery)+'/5 <p>'+esc(x.notes)+'</p></div>').join("")+'</section>'}
+function cardio(){return '<section><h2>Cardio & recovery log</h2><p>Begin with 2–3 easy walks of 15–20 minutes as tolerated; increase gradually from 4,000 daily steps without provoking symptoms.</p><form onsubmit="walk(event)">'+inputs([["date","Date","date",date()],["minutes","Minutes","number",20],["sleep","Sleep hours","number",7],["recovery","Recovery 1–5","number",3]])+'<label>Steps (optional) <input name="steps" type="number" min="0"></label><label>Notes / symptoms (optional)</label><textarea name="notes" rows="2"></textarea><p><button class="gold">Save recovery</button></p></form></section><section><h2>Recent cardio</h2>'+db.walks.slice(-15).reverse().map(x=>'<div class="entry"><strong>'+esc(x.date)+' · '+esc(x.minutes)+' min</strong> · sleep '+esc(x.sleep)+' h · recovery '+esc(x.recovery)+'/5 <p>'+esc(x.notes)+'</p></div>').join("")+'</section>'}
 function walk(e){e.preventDefault();ThorLocal.append("walks",Object.fromEntries(new FormData(e.target).entries()),e.target)}
 function measure(){
  return '<section><h2>Daily weight · weekly waist</h2><p>Weigh each morning. Waist is optional every day but required for weekly coaching; record it at the navel.</p><form onsubmit="bodylog(event)"><div class="fields"><div><label>Date</label><input required type="date" name="date" value="'+date()+'"></div><div><label>Weight lb</label><input required type="number" name="weight" min="50" max="500" step="0.1"></div><div><label>Waist in (weekly)</label><input type="number" name="waist" min="20" max="70" step="0.1"></div><div><label>Daily steps</label><input type="number" name="steps" min="0"></div><div><label>Sleep hours</label><input type="number" name="sleep" min="0" max="24" step="0.25"></div></div><p><button class="gold">Save measurements</button></p></form></section><section><h2>History</h2>'+db.measurements.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,60).map(x=>'<div class="entry"><b>'+esc(x.date)+'</b> · '+esc(x.weight)+' lb'+(x.waist?' · '+esc(x.waist)+'″ waist':'')+(x.steps?' · '+esc(x.steps)+' steps':'')+'</div>').join("")+'</section>';
@@ -211,14 +218,14 @@ function strengthTrend(){
 }
 function checkin(){
  let last=db.checkins.slice().sort((a,b)=>b.date.localeCompare(a.date));
- return '<section><h2>Weekly coaching check-in</h2><button type="button" onclick="copyCoachingReport()">Copy report to ChatGPT</button><p>Use weight trend, waist, workout quality and recovery together. Recommendations are starting guidelines, not automatic medical or dietary prescriptions.</p><form onsubmit="saveCheckin(event)">'+inputs([
+ return '<section><h2>Weekly coaching check-in</h2><button type="button" onclick="go(\'coach\')">Complete training week</button> <button type="button" onclick="copyCoachingReport()">Copy report to ChatGPT</button><p>Use weight trend, waist, workout quality and recovery together. Recommendations are starting guidelines, not automatic medical or dietary prescriptions.</p><form onsubmit="saveCheckin(event)">'+inputs([
  ["date","Review date","date",date()],
  ["weight","7-day average weight (lb)","number",recent(db.measurements,"weight",0)],
  ["waist","Waist (in)","number",recent(db.measurements,"waist",0)],
  ["performance","Training performance 1–5","number",3],
  ["recovery","Recovery 1–5","number",3],
  ["adherence","Nutrition consistency %","number",90]
- ])+'<label>Notes (optional)</label><textarea name="notes" rows="2"></textarea><p><button class="gold">Save weekly check-in</button></p></form>'+
+ ])+'<label>Physical symptoms <textarea name="symptoms" maxlength="2000" rows="2"></textarea></label><label>Exercise tolerance <textarea name="tolerance" maxlength="2000" rows="2"></textarea></label><label>Notes (optional) <textarea name="notes" rows="2"></textarea></label><p><button class="gold">Save weekly check-in</button></p></form>'+
  (last.length?'<div class="callout">'+checkinAdvice(last[0],last[1])+'</div>':'<div class="callout">Your first check-in establishes the comparison baseline.</div>')+'</section>'+
  '<div class="tiles"><section><h2>Weight trend</h2>'+svgTrend(db.checkins.length>1?db.checkins:db.measurements,"weight","#f6a849")+'</section><section><h2>Waist trend</h2>'+svgTrend(db.checkins.length>1?db.checkins:db.measurements,"waist","#8ae4c1")+'</section></div>'+
  '<section><h2>Strength snapshots</h2>'+strengthTrend()+'</section>'+

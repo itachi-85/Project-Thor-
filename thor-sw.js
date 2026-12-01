@@ -1,10 +1,11 @@
 "use strict";
 
 // Change this version with every shell or public deployment configuration change.
-const CACHE = "thor-shell-v005-1-" + self.registration.scope;
+const CACHE = "thor-shell-v006-1-" + self.registration.scope;
 const paths = [
   "index.html", "phase1.html", "thor-config.js", "thor-sync-storage.js",
-  "thor-storage.js", "thor-cloud.js", "thor-local.js", "thor-offline.js"
+  "thor-storage.js", "thor-cloud.js", "thor-local.js", "thor-offline.js", "thor-coaching-data.js", "thor-coach.js",
+  "coaching/coaching-exchange-v1.schema.json", "coaching/prescription-proposal-v1.schema.json"
 ];
 const assets = new Set(paths.map(path => new URL(path, self.registration.scope).href));
 

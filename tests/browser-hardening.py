@@ -21,7 +21,7 @@ DATE = "2026-11-21"
 @contextmanager
 def serve(repo, revision, working_tree):
     original = ("index.html", "phase1.html", "thor-storage.js", "thor-local.js")
-    names = original + ("thor-config.js", "thor-cloud.js", "thor-sync-storage.js", "thor-offline.js", "thor-sw.js")
+    names = original + ("thor-config.js", "thor-cloud.js", "thor-sync-storage.js", "thor-offline.js", "thor-sw.js", "thor-coaching-data.js", "thor-coach.js", "coaching/coaching-exchange-v1.schema.json", "coaching/prescription-proposal-v1.schema.json")
     files = {
         name: (repo / name).read_bytes() if working_tree else
         subprocess.check_output(["git", "-C", str(repo), "show", f"{revision}:{name}"])
@@ -246,10 +246,10 @@ def redraw_preserves_form(ctx, origin):
       }
       form.requestSubmit();
       go("checkin");
-      document.querySelector('form[onsubmit="saveCheckin(event)"] textarea').value = "Second form draft";
+      document.querySelector('form[onsubmit="saveCheckin(event)"] textarea[name=notes]').value = "Second form draft";
     }""")
     settled(page)
-    assert page.locator('form[onsubmit="saveCheckin(event)"] textarea').input_value() == "Second form draft"
+    assert page.locator('form[onsubmit="saveCheckin(event)"] textarea[name=notes]').input_value() == "Second form draft"
     assert snapshot(page)["entries"][0]["data"]["name"] == "First form"
     return {"first_form_committed": True, "unsent_second_form_draft_survived": True}
 
@@ -605,8 +605,8 @@ def upgrade_v1(ctx, origin):
     result = snapshot(page)
     assert result["sessions"] == old["sessions"]
     assert sorted(item["data"]["name"] for item in result["entries"]) == ["After upgrade", "Initial synthetic meal"]
-    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 3
-    return {"real_v1_data_preserved": True, "v3_upgrade": True, "v1_archive_deduplicated": True}
+    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 4
+    return {"real_v1_data_preserved": True, "v4_upgrade": True, "v1_archive_deduplicated": True}
 
 
 def same_form_and_peer_updates(ctx, origin):

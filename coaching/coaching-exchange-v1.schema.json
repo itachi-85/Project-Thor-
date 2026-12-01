@@ -1,0 +1,1582 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "coaching-exchange-v1",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "project-thor-coaching-exchange"
+    },
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "packetId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "subjectRef": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "dataAsOf": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "catalogRevision": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "appliedPrescription": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "startDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "endDateExclusive": {
+          "type": "string",
+          "format": "date"
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "startDate",
+        "endDateExclusive",
+        "timeZone"
+      ],
+      "additionalProperties": false
+    },
+    "historyWindow": {
+      "type": "object",
+      "properties": {
+        "startDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "endDateExclusive": {
+          "type": "string",
+          "format": "date"
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "startDate",
+        "endDateExclusive",
+        "timeZone"
+      ],
+      "additionalProperties": false
+    },
+    "targetPeriod": {
+      "type": "object",
+      "properties": {
+        "startDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "endDateExclusive": {
+          "type": "string",
+          "format": "date"
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "startDate",
+        "endDateExclusive",
+        "timeZone"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "confirmedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "weightLb": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1500
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "waistIn": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 250
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "objectives": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "restrictions": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "preferences": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "confirmedAt",
+            "weightLb",
+            "waistIn",
+            "objectives",
+            "restrictions",
+            "preferences"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "maxItems": 1000
+        },
+        "acknowledgment": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "privateNotesIncluded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "missing",
+        "acknowledgment",
+        "privateNotesIncluded"
+      ],
+      "additionalProperties": false
+    },
+    "exercises": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5000
+    },
+    "builtInTemplate": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "exerciseId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "setCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "repRange": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "exerciseId",
+                "setCount",
+                "repRange"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 80
+          }
+        },
+        "required": [
+          "day",
+          "label",
+          "exercises"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 7
+    },
+    "localNutritionTargets": {
+      "type": "object",
+      "properties": {
+        "energyKcal": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "proteinG": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "carbohydrateG": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "fatG": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "energyKcal",
+        "proteinG",
+        "carbohydrateG",
+        "fatG"
+      ],
+      "additionalProperties": false
+    },
+    "prescriptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "state": {
+            "enum": [
+              "approved",
+              "rolled-back"
+            ]
+          },
+          "proposal": {
+            "$ref": "#/$defs/Prescription"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "workouts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "completion": {
+            "enum": [
+              "complete",
+              "in-progress"
+            ]
+          },
+          "prescriptionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "exerciseId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "status": {
+                  "enum": [
+                    "completed",
+                    "partial",
+                    "skipped",
+                    "missing"
+                  ]
+                },
+                "sets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "ordinal": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000
+                      },
+                      "planned": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/Target"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "plannedRepRange": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 300
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "actual": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                              },
+                              "weightLb": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": -1000000,
+                                    "maximum": 1000000
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "reps": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": -1000000,
+                                    "maximum": 1000000
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "rpe": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "rir": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": -1000000,
+                                    "maximum": 1000000
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "status": {
+                                "enum": [
+                                  "completed",
+                                  "partial",
+                                  "skipped"
+                                ]
+                              },
+                              "source": {
+                                "enum": [
+                                  "legacy_record",
+                                  "athlete_logged"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "weightLb",
+                              "reps",
+                              "rpe",
+                              "rir",
+                              "status",
+                              "source"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "ordinal",
+                      "planned",
+                      "plannedRepRange",
+                      "actual"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "exerciseId",
+                "status",
+                "sets"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "name",
+          "completion",
+          "prescriptionId",
+          "exercises"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 10000
+    },
+    "measurements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "weightLb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waistIn": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sleepHours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "weightLb",
+          "waistIn",
+          "steps",
+          "sleepHours"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20000
+    },
+    "nutrition": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "food": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "energyKcal": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "proteinG": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "carbohydrateG": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "fatG": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "food",
+          "energyKcal",
+          "proteinG",
+          "carbohydrateG",
+          "fatG"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 40000
+    },
+    "cardio": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sleepHours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recoveryScore": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "minutes",
+          "sleepHours",
+          "recoveryScore",
+          "notes",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20000
+    },
+    "checkins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reportedWeightLb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waistIn": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "performanceScore": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recoveryScore": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adherencePercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symptoms": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exerciseTolerance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "reportedWeightLb",
+          "waistIn",
+          "performanceScore",
+          "recoveryScore",
+          "adherencePercent",
+          "symptoms",
+          "exerciseTolerance",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20000
+    },
+    "progression": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "exerciseId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "completedSets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "workoutId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "setId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "weightLb": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reps": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rpe": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rir": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "workoutId",
+                "setId",
+                "date",
+                "weightLb",
+                "reps",
+                "rpe",
+                "rir"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 5000
+          }
+        },
+        "required": [
+          "exerciseId",
+          "completedSets"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5000
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "weekStart": {
+            "type": "string",
+            "format": "date"
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "rolled-back"
+            ]
+          },
+          "acknowledgment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "weekStart",
+          "reviewedAt",
+          "state",
+          "acknowledgment"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "coachingHistory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "approved",
+              "rejected",
+              "rolled-back"
+            ]
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1500
+          },
+          "proposal": {
+            "$ref": "#/$defs/Prescription"
+          },
+          "outcomeWorkoutIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+            },
+            "maxItems": 200
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "reviewedAt",
+          "reason",
+          "proposal",
+          "outcomeWorkoutIds"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "reviewedPrescription": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "packetId",
+    "subjectRef",
+    "dataAsOf",
+    "catalogRevision",
+    "appliedPrescription",
+    "reviewedPrescription",
+    "window",
+    "historyWindow",
+    "targetPeriod",
+    "profile",
+    "coverage",
+    "exercises",
+    "builtInTemplate",
+    "localNutritionTargets",
+    "prescriptions",
+    "workouts",
+    "measurements",
+    "nutrition",
+    "cardio",
+    "checkins",
+    "progression",
+    "reviews",
+    "coachingHistory"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Target": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "kind": {
+          "enum": [
+            "warmup",
+            "working",
+            "backoff",
+            "other"
+          ]
+        },
+        "reps": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "counting": {
+              "enum": [
+                "total",
+                "each_side"
+              ]
+            }
+          },
+          "required": [
+            "min",
+            "max",
+            "counting"
+          ],
+          "additionalProperties": false
+        },
+        "load": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 3000
+                },
+                "unit": {
+                  "enum": [
+                    "lb"
+                  ]
+                },
+                "convention": {
+                  "enum": [
+                    "total",
+                    "per_hand",
+                    "machine_indicated",
+                    "added_to_bodyweight",
+                    "assistance"
+                  ]
+                }
+              },
+              "required": [
+                "value",
+                "unit",
+                "convention"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetRpe": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetRir": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1800
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ordinal",
+        "kind",
+        "reps",
+        "load",
+        "targetRpe",
+        "targetRir",
+        "restSeconds"
+      ],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "exerciseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+        },
+        "action": {
+          "enum": [
+            "INCREASE",
+            "MAINTAIN",
+            "REDUCE",
+            "REPLACE",
+            "INVESTIGATE"
+          ]
+        },
+        "replacementExerciseId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "evidenceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+          },
+          "maxItems": 30
+        }
+      },
+      "required": [
+        "exerciseId",
+        "action",
+        "replacementExerciseId",
+        "rationale",
+        "evidenceIds"
+      ],
+      "additionalProperties": false
+    },
+    "Prescription": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "project-thor-prescription-proposal"
+        },
+        "schemaVersion": {
+          "const": "1.0.0"
+        },
+        "proposalId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "basedOn": {
+          "type": "object",
+          "properties": {
+            "packetId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "subjectRef": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "dataAsOf": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "catalogRevision": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "appliedPrescription": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "packetId",
+            "subjectRef",
+            "dataAsOf",
+            "catalogRevision",
+            "appliedPrescription"
+          ],
+          "additionalProperties": false
+        },
+        "period": {
+          "type": "object",
+          "properties": {
+            "startDate": {
+              "type": "string",
+              "format": "date"
+            },
+            "endDateExclusive": {
+              "type": "string",
+              "format": "date"
+            },
+            "timeZone": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "startDate",
+            "endDateExclusive",
+            "timeZone"
+          ],
+          "additionalProperties": false
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "rationale": {
+                "type": "string",
+                "maxLength": 800
+              },
+              "exercises": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "exerciseId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                    },
+                    "sets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Target"
+                      },
+                      "maxItems": 30
+                    },
+                    "progressionTarget": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 600
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "exerciseId",
+                    "sets",
+                    "progressionTarget"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 30
+              }
+            },
+            "required": [
+              "ref",
+              "date",
+              "label",
+              "rationale",
+              "exercises"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 7
+        },
+        "cardio": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "sessionsPerWeek": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 21
+                },
+                "minutesPerSession": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 240
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "sessionsPerWeek",
+                "minutesPerSession",
+                "guidance"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nutrition": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "energyKcal": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "proteinG": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "carbohydrateG": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 2000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "fatG": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "energyKcal",
+                "proteinG",
+                "carbohydrateG",
+                "fatG",
+                "guidance"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "maxItems": 90
+        }
+      },
+      "required": [
+        "format",
+        "schemaVersion",
+        "proposalId",
+        "basedOn",
+        "period",
+        "summary",
+        "sessions",
+        "cardio",
+        "nutrition",
+        "decisions"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

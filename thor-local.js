@@ -45,6 +45,7 @@ const ThorLocal = (() => {
     if (sequence !== refreshSequence || !includeArchives && !current) return;
     if (!includeArchives) next.records.archives = current.records.archives;
     current = next;
+    ThorCoach.update(current.records);
     const { sessions, entries, preferences: stored } = current.records;
     preferences = new Map(stored.map(item => [item.id, item.value]));
     const sorted = [...entries].sort((a, b) => a.createdAt.localeCompare(b.createdAt) ||
@@ -88,6 +89,8 @@ const ThorLocal = (() => {
         showLocked();
         return;
       }
+      ThorCoach.mount({ store: storage, render: renderPage, refresh: () => refresh(false),
+        canWrite, templates: exercises, getTargets: () => items.targets });
       await refresh();
       await loadRejected();
       if (!legacyReadError) {
@@ -129,6 +132,7 @@ const ThorLocal = (() => {
     opened = false;
     refreshSequence++;
     current = undefined;
+    ThorCoach.lock();
     Object.assign(items, structuredClone(defaults));
     document.getElementById("nav").replaceChildren();
     document.getElementById("root").innerHTML = '<section><h2>Records locked on this device</h2>' +
@@ -293,16 +297,17 @@ const ThorLocal = (() => {
     return id ? sessions.find(item => item.id === id) : sessions.find(item => item.slot === slot);
   }
 
-  function editor({ date, day, id, name, phase, template, suggestion, placeholder }) {
+  function editor({ date, day, id, name, phase, template, suggestion, placeholder, assigned }) {
     const slot = date + "-" + day;
     const session = activeSession(id, slot);
-    const plan = session?.plan ?? template.map(([exercise, count, range]) => ({
+    const plan = session?.plan ?? assigned?.plan ?? template.map(([exercise, count, range]) => ({
       exercise, range, numbers: Array.from({ length: count }, (_, i) => i + 1)
     }));
     renderedWorkout = {
       id: session?.id, proposedId: uuid(), slot, date, day,
       lane: session?.slot ?? (session ? session.id : slot), reviewRevision: session?.revision ?? 0,
-      name: session?.name ?? name, phase: session?.phase ?? phase, plan
+      name: session?.name ?? assigned?.name ?? name, phase: session?.phase ?? assigned?.phase ?? phase, plan,
+      prescriptionId: session ? session.prescriptionId : assigned?.prescriptionId
     };
     const disabled = canWrite() ? "" : " disabled";
     const inputs = (row, group, set, hint) => [
@@ -313,19 +318,31 @@ const ThorLocal = (() => {
       disabled + '>'
     ).join("") + '<input type="checkbox" aria-label="Completed" ' + (row?.done ? "checked " : "") +
       'oninput="ThorLocal.edit(this,' + group + ',' + set + ',\'done\')"' + disabled + '>';
-    const html = plan.map(({ exercise, range, numbers }, group) =>
+    const html = plan.map(({ exercise, range, numbers, targets, progressionTarget }, group) =>
       '<div class="item"><strong>' + escaped(exercise) + '</strong>' +
       (range ? ' <small>' + numbers.length + ' × ' + escaped(range) + '</small>' : '') +
-      (range ? suggestion(exercise, range, numbers.length) : '') +
+      (!targets && range ? suggestion(exercise, range, numbers.length) : '') +
+      (progressionTarget ? '<p>' + escaped(progressionTarget) + '</p>' : '') +
       numbers.map(set => {
         const row = session?.rows.find(candidate => candidate.group === group && candidate.set === set);
-        return '<div class="set"><small>' + set + '</small>' +
-          inputs(row, group, set, range ? placeholder(exercise, range, numbers.length) : "") + '</div>';
-      }).join("") + '</div>'
+        const target = targets?.find(candidate => candidate.ordinal === set);
+        const hint = targets ? target?.load?.value ?? "" : range ? placeholder(exercise, range, numbers.length) : "";
+        return (target ? '<small class="muted">Set ' + set + ' · ' + escaped(ThorCoach.targetLabel(target)) + '</small>' : '') +
+          '<div class="set"><small>' + set + '</small>' + inputs(row, group, set, hint) + '</div>';
+      }).join("") +
+      '<details class="coach"><summary>Set effort and skips</summary>' + numbers.map(set => {
+        const row = session?.rows.find(candidate => candidate.group === group && candidate.set === set);
+        const onchange = field => ' onchange="ThorLocal.coachingEdit(this,' + group + ',' + set + ',\'' + field + '\')"';
+        return '<div class="flex"><label>Set ' + set + ' RPE <input type="number" min="1" max="10" step="any" value="' +
+          escaped(row?.rpe) + '"' + onchange("rpe") + disabled + '></label>' +
+          '<label><input type="checkbox" data-skip="' + group + '-' + set + '"' + (row?.skipped ? ' checked' : '') +
+          onchange("skipped") + disabled + '> Skip set ' + set + '</label></div>';
+      }).join("") + '</details></div>'
     ).join("");
     return {
       name: renderedWorkout.name,
       phase: renderedWorkout.phase,
+      personalized: Boolean(renderedWorkout.prescriptionId),
       html: html ? html + '<button class="gold" onclick="ThorLocal.finish()"' + disabled + '>Mark workout complete</button>' :
         '<div class="callout">No prescribed sets for this session.</div>'
     };
@@ -358,6 +375,28 @@ const ThorLocal = (() => {
       controls[3].checked = false;
       expectedInputs.set(controls[3], false);
     }
+    if (isCheck && value) {
+      const skipped = document.querySelector('[data-skip="' + group + '-' + set + '"]');
+      if (skipped) { skipped.checked = false; expectedInputs.set(skipped, false); }
+    }
+    saveSet(run, patch);
+  }
+
+  function coachingEdit(input, group, set, field) {
+    const isSkip = field === "skipped";
+    if (!input.validity.valid) {
+      setStatus("RPE must be between 1 and 10.");
+      return;
+    }
+    const parse = value => value === "" ? null : Number(value);
+    const value = isSkip ? input.checked : parse(input.value);
+    const initial = isSkip ? input.defaultChecked : parse(input.defaultValue);
+    const expected = expectedInputs.has(input) ? expectedInputs.get(input) : initial;
+    expectedInputs.set(input, value);
+    saveSet(renderedWorkout, { group, set, field, value, expected });
+  }
+
+  function saveSet(run, patch) {
     enqueue(run.lane, async () => {
       const result = await storage.set(run, patch);
       if (run.reviewRevision === result.previousRevision) run.reviewRevision = result.revision;
@@ -378,7 +417,7 @@ const ThorLocal = (() => {
   }
 
   function workoutInputs() {
-    return JSON.stringify(Array.from(document.querySelectorAll("#root .set input"), input =>
+    return JSON.stringify(Array.from(document.querySelectorAll("#root .item input"), input =>
       input.type === "checkbox" ? input.checked : input.value));
   }
 
@@ -556,6 +595,7 @@ const ThorLocal = (() => {
           snapshot.records.archives.push(archive);
         }
       }
+      await ThorCoach.validateBackup(snapshot.records.coaching);
       if (legacy) await storage.importLegacy(legacy, exercises);
       else await storage.importBackup(snapshot);
       await afterImport(reviewed, "Backup restored locally. Existing records were preserved.", updateView);
@@ -589,6 +629,6 @@ const ThorLocal = (() => {
     (current?.records.archives.length ? ' <button onclick="ThorLocal.exportArchived()">Download archived legacy data</button>' : '') +
     '<p><label>Import JSON backup <input type="file" accept=".json,.txt" onchange="ThorLocal.restore(event)"></label></p></section>';
 
-  return { init, panel, editor, edit, finish, append, updateSettings, retry, reload, dismissConflict, downloadLegacy,
+  return { init, panel, editor, edit, coachingEdit, finish, append, updateSettings, retry, reload, dismissConflict, downloadLegacy,
     migrate, backup, exportArchived, exportUnsaved, restore, status: showStatus, canWrite };
 })();

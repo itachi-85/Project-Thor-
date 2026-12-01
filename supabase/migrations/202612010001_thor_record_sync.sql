@@ -70,6 +70,7 @@ BEGIN
           (data->>'day') ~ '^[0-6]$' AND jsonb_typeof(data->'name') = 'string' AND
           jsonb_typeof(data->'phase') = 'string' AND jsonb_typeof(data->'createdAt') = 'string' AND
           data->>'status' IN ('in-progress','complete') AND jsonb_typeof(data->'plan') = 'array' AND
+          (NOT data ? 'prescriptionId' OR coalesce((data->>'prescriptionId') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$', false)) AND
           (NOT data ? 'slot' OR jsonb_typeof(data->'slot') = 'string' AND
             data->>'slot' = (data->>'date') || '-' || (data->>'day')), false) THEN RETURN false; END IF;
       FOR part IN SELECT value FROM jsonb_array_elements(data->'plan') LOOP
@@ -91,6 +92,13 @@ BEGIN
       FOREACH field IN ARRAY ARRAY['w','r','rir'] LOOP
         IF NOT coalesce(jsonb_typeof(data->field) IN ('number','null'), false) THEN RETURN false; END IF;
       END LOOP;
+      IF data ? 'rpe' AND jsonb_typeof(data->'rpe') IS DISTINCT FROM 'null' THEN
+        IF jsonb_typeof(data->'rpe') IS DISTINCT FROM 'number' OR (data->>'rpe')::numeric NOT BETWEEN 1 AND 10 THEN
+          RETURN false;
+        END IF;
+      END IF;
+      IF data ? 'skipped' AND (jsonb_typeof(data->'skipped') IS DISTINCT FROM 'boolean' OR
+        (data->'skipped' = 'true'::jsonb AND data->'done' = 'true'::jsonb)) THEN RETURN false; END IF;
       RETURN true;
     WHEN 'entry' THEN
       IF NOT coalesce(data->>'collection' IN ('meals','walks','measurements','checkins') AND
@@ -183,6 +191,7 @@ BEGIN
     ELSIF kind_name = 'workout' THEN
       IF saved.revision IS NOT NULL AND (
         saved.payload->'plan' IS DISTINCT FROM body->'plan' OR
+        saved.payload->'prescriptionId' IS DISTINCT FROM body->'prescriptionId' OR
         saved.payload->'date' IS DISTINCT FROM body->'date' OR
         saved.payload->'day' IS DISTINCT FROM body->'day' OR
         saved.payload->'slot' IS DISTINCT FROM body->'slot'
