@@ -101,6 +101,9 @@ def tracked(page, when, scope="thor-phase1-v1"):
     records = page.evaluate("async scope => (await (await ThorStorage.open(scope)).snapshot()).records", scope)
     return next(record for record in records["sessions"] if record["date"] == when)
 
+def first_planned_set(page, when):
+    return next(item for item in tracked(page, when)["rows"] if item["group"] == 0 and item["set"] == 1)
+
 
 def put_form(page, selector, values):
     page.evaluate("""([selector, values]) => {
@@ -221,12 +224,12 @@ def main():
         persistent.set_offline(False)
         nav(a, "settings")
         cloud_status(a, "cloud conflicts need review")
-        assert tracked(a, D1)["rows"][0]["w"] == 100
+        assert first_planned_set(a, D1)["w"] == 100
         assert next(value for value in durable_pending(a)["conflicts"] if value["type"] == "set")["cloud"]["w"] == 105
         a.get_by_text("Review set conflict", exact=False).click()
         a.get_by_role("button", name="Use cloud version").click()
         upload_confirmed(a)
-        assert tracked(a, D1)["rows"][0]["w"] == 105
+        assert first_planned_set(a, D1)["w"] == 105
         held = a.evaluate("async () => (await ThorStorage.open('thor-phase1-v1')).pendingConflicts()")
         assert any(item["details"]["record"]["w"] == 100 for item in held)
 
@@ -248,7 +251,7 @@ def main():
         upload_confirmed(a)
         sync_now(b)
         upload_confirmed(b)
-        assert tracked(b, D1)["rows"][0]["w"] == 110
+        assert first_planned_set(b, D1)["w"] == 110
         held = a.evaluate("async () => (await ThorStorage.open('thor-phase1-v1')).pendingConflicts()")
         assert any(item["details"]["record"]["w"] == 115 for item in held)
         print("PASS Browser divergent sets support both reviewed choices and keep superseded values", flush=True)
@@ -299,7 +302,7 @@ def main():
         assert not snapshot(b)["sessions"]
         log_in(b)
         upload_confirmed(b)
-        assert tracked(b, D1)["rows"][0]["w"] == 110
+        assert first_planned_set(b, D1)["w"] == 110
         assert len(snapshot(b)["sessions"]) == 4
         assert {entry["collection"] for entry in snapshot(b)["entries"]} == {"meals", "checkins"}
         control(origin, "disable-cloud")

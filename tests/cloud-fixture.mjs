@@ -48,6 +48,7 @@ async function runSqlTests() {
   const mutation = (type, id, payload, baseRevision = 0) => ({ opId: randomUUID(), scope, type, id, payload, baseRevision });
   const data = { id: "workout-a", date: "2026-11-24", day: 0, slot: "2026-11-24-0", name: "Synthetic",
     phase: "Original plan", status: "in-progress", createdAt: "2026-11-24T12:00:00Z",
+    prescriptionId: "3fca1300-c15e-4e7a-8011-0ccde21e431d",
     plan: [{ exercise: "Bench", range: "6–8", numbers: [1, 2] }] };
   const workout = mutation("workout", data.id, data);
   const setPayload = { id: "set-a", sessionId: data.id, group: 0, set: 1, w: 80, r: 8, rir: 2, done: true };
@@ -69,6 +70,8 @@ async function runSqlTests() {
   assert.equal((await push(ownerA, [mutation("workout", repeatSlot.id, repeatSlot)]))[0].reason, "slot");
   const revisedPlan = { ...data, plan: [{ exercise: "Different exercise", range: "6–8", numbers: [1] }] };
   assert.equal((await push(ownerA, [mutation("workout", data.id, revisedPlan, 1)]))[0].reason, "identity");
+  const relinked = { ...data, prescriptionId: "9fca1300-c15e-4e7a-8011-0ccde21e431d" };
+  assert.equal((await push(ownerA, [mutation("workout", data.id, relinked, 1)]))[0].reason, "identity");
   assert.equal((await push(ownerA, [mutation("set", data.id + "/0/2", { ...setPayload, set: 2 })]))[0].reason, "identity");
   const missingParent = { ...setPayload, id: "set-other", sessionId: "absent" };
   assert.equal((await push(ownerA, [mutation("set", "absent/0/1", missingParent)]))[0].reason, "parent");

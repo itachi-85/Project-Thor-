@@ -76,7 +76,7 @@ def proposal_for(packet, exercise, outcome_id):
         "period": packet["targetPeriod"], "summary": "Synthetic example authored for the review fixture.",
         "sessions": [
             {"ref": "upper-monday", "date": packet["targetPeriod"]["startDate"],
-             "label": "Reviewed bench session", "rationale": "Repeat a comparable working set.",
+             "label": "Reviewed bench session", "rationale": "Use a comparable repetition target and record tolerance at the proposed load.",
              "exercises": [{"exerciseId": exercise, "sets": [{
                  "ordinal": 1, "kind": "working", "reps": {"min": 6, "max": 8, "counting": "total"},
                  "load": {"value": 85, "unit": "lb", "convention": "total"},
@@ -86,8 +86,9 @@ def proposal_for(packet, exercise, outcome_id):
         "cardio": {"sessionsPerWeek": 2, "minutesPerSession": 20, "guidance": "Use the previously tolerated pace."},
         "nutrition": {"energyKcal": None, "proteinG": 170, "carbohydrateG": None, "fatG": None,
                       "guidance": "Review log coverage first."},
-        "decisions": [{"exerciseId": exercise, "action": "MAINTAIN", "replacementExerciseId": None,
-                       "rationale": "The recorded sample is too small to justify a load change.", "evidenceIds": [outcome_id]}]
+        "decisions": [{"exerciseId": exercise, "action": "INCREASE", "replacementExerciseId": None,
+                       "rationale": "The synthetic set reached 8 reps at 2 RIR. Trial a small increase and review tolerance.",
+                       "evidenceIds": [outcome_id]}]
     }
 
 
@@ -209,7 +210,7 @@ def test():
         assert page.get_by_role("heading", name="Reviewed bench session").is_visible()
         assert page.get_by_text("Set 1 · 6–8 reps · 85 lb (total) · 120 s rest · 2 RIR").is_visible()
         assert row(page).get_by_label("Weight pounds").input_value() == ""
-        seed_set(page, 85)
+        seed_set(page, 82.5)
         after = exact_workout(page, "2026-11-30")
         assert after["prescriptionId"] == proposed["proposalId"]
         assert after["plan"][0]["targets"][0]["load"]["value"] == 85
@@ -258,7 +259,7 @@ def test():
         assert "Rollback:" in outcome["reason"]
         outcome_workout = next(item for item in subsequent["workouts"] if item["id"] == after["id"])
         assert outcome_workout["exercises"][0]["sets"][0]["planned"]["load"]["value"] == 85
-        assert outcome_workout["exercises"][0]["sets"][0]["actual"]["weightLb"] == 85
+        assert outcome_workout["exercises"][0]["sets"][0]["actual"]["weightLb"] == 82.5
         out("sample-subsequent-export.json", subsequent)
         context.set_offline(False)
         if folder:
