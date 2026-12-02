@@ -122,11 +122,13 @@ const ThorCloud = (() => {
             workRemains = results.some(result => result.status === "applied") || workRemains;
           }
           const { cursor } = await profile.cloud.status(owner);
-          const records = await rpc(owner, "thor_sync_pull_v1", { p_scope: profileScope, p_after: cursor });
+          const includeCoaching = binding.coaching === true;
+          const records = await rpc(owner, includeCoaching ? "thor_sync_pull_v2" : "thor_sync_pull_v1",
+            { p_scope: profileScope, p_after: cursor });
           if (!Array.isArray(records)) throw new Error("Cloud pull did not return a record list.");
-          await profile.cloud.receive(owner, records);
+          await profile.cloud.receive(owner, records, includeCoaching);
           if (records.length && profileScope === scope) received = true;
-          if (records.length >= 100) {
+          if (records.length && (includeCoaching || records.length >= 100)) {
             workRemains = true;
             downloading = true;
           }
@@ -144,7 +146,8 @@ const ThorCloud = (() => {
         changedDuringSync ? "Saved on device. Checking pending cloud edits." + note :
         pending || deferred || count ? "Saved on device. " + pending + " pending uploads. " +
           (deferred ? deferred + " remote records waiting for a parent or slot." : "") + note :
-        downloading ? "Restoring more cloud records…" : "Cloud backup confirmed.");
+        downloading ? "Restoring more cloud records…" :
+          "Cloud backup confirmed." + (binding.coaching ? "" : " Coaching stays on this device."));
       delay = 1500;
       schedule(workRemains || changedDuringSync ? 150 : 60000);
     } catch (error) {
@@ -287,10 +290,13 @@ const ThorCloud = (() => {
     const controls = document.getElementById("cloud-controls");
     const panelMode = binding && !binding.locked ?
       enabled() && binding.endpoint === endpoint ? "connected" : "local" : enabled() ? "signin" : "unavailable";
-    if (controls.dataset.mode !== panelMode) {
-      controls.dataset.mode = panelMode;
+    const mode = panelMode + (binding?.coaching ? "-coaching" : "");
+    if (controls.dataset.mode !== mode) {
+      controls.dataset.mode = mode;
       controls.innerHTML = panelMode === "connected" ?
         '<button type="button" onclick="ThorCloud.syncNow()">Sync now</button> <button type="button" onclick="ThorCloud.signOut()">Lock and sign out</button>' +
+        (binding.coaching ? '<p>Coaching cloud backup is enabled.</p>' :
+          '<p>Coaching records are currently stored on this device.</p><button type="button" onclick="ThorCloud.enableCoaching()">Enable coaching cloud backup</button>') +
         '<details><summary>Reauthenticate</summary>' + signInForm(false) + '</details>' :
         panelMode === "local" ? '<button type="button" onclick="ThorCloud.signOut()">Lock and sign out</button>' :
           panelMode === "signin" ? signInForm(!binding) : '<p>This account needs its configured cloud deployment to unlock.</p>';
@@ -341,6 +347,16 @@ const ThorCloud = (() => {
     schedule(0);
   }
 
+  async function enableCoaching() {
+    if (!confirm("Back up both programs’ coaching profiles, reviews, prescriptions and decisions to this account? This includes restrictions and coaching notes.")) return;
+    try {
+      await store.cloud.enableCoaching(binding.owner);
+      binding = await store.cloud.binding();
+      announceBinding();
+      syncNow();
+    } catch (error) { status(error.message); }
+  }
+
   function localChanged() {
     if (!enabled() || !binding || binding.locked || binding.endpoint !== endpoint) return;
     localGeneration++;
@@ -348,5 +364,5 @@ const ThorCloud = (() => {
     schedule();
   }
 
-  return { mount, panel, paint, signIn, signOut, localChanged, syncNow };
+  return { mount, panel, paint, signIn, signOut, localChanged, syncNow, enableCoaching };
 })();

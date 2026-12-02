@@ -630,5 +630,5 @@ const ThorLocal = (() => {
     '<p><label>Import JSON backup <input type="file" accept=".json,.txt" onchange="ThorLocal.restore(event)"></label></p></section>';
 
   return { init, panel, editor, edit, coachingEdit, finish, append, updateSettings, retry, reload, dismissConflict, downloadLegacy,
-    migrate, backup, exportArchived, exportUnsaved, restore, status: showStatus, canWrite };
+    migrate, backup, exportArchived, exportUnsaved, restore, status: showStatus, canWrite, coachingSaved: notifySaved };
 })();

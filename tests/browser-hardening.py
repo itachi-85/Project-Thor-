@@ -605,8 +605,8 @@ def upgrade_v1(ctx, origin):
     result = snapshot(page)
     assert result["sessions"] == old["sessions"]
     assert sorted(item["data"]["name"] for item in result["entries"]) == ["After upgrade", "Initial synthetic meal"]
-    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 4
-    return {"real_v1_data_preserved": True, "v4_upgrade": True, "v1_archive_deduplicated": True}
+    assert page.evaluate("async () => (await indexedDB.databases()).find(x => x.name === 'project-thor-records').version") == 5
+    return {"real_v1_data_preserved": True, "v5_upgrade": True, "v1_archive_deduplicated": True}
 
 
 def same_form_and_peer_updates(ctx, origin):

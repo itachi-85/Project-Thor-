@@ -2,7 +2,7 @@
 
 const ThorStorage = (() => {
   const VERSION = 1;
-  const DATABASE_VERSION = 4;
+  const DATABASE_VERSION = 5;
   const DATABASE = "project-thor-records";
   const stores = ["sessions", "entries", "preferences", "archives", "coaching"];
   const collections = ["meals", "walks", "measurements", "checkins"];
@@ -137,10 +137,12 @@ const ThorStorage = (() => {
       },
 
       async coach(action) {
-        return local(["coaching"], "readwrite", async ({ coaching }) => {
-          const records = await list(coaching);
+        return local(["coaching"], "readwrite", async tables => {
+          await cloud.requireCoachingReady(tables);
+          const records = await list(tables.coaching);
           const changes = ThorCoachingData.apply(records, action);
-          for (const change of changes) await put(coaching, change);
+          for (const change of changes) await put(tables.coaching, change);
+          await cloud.captureCoaching(tables, changes);
         });
       },
 
@@ -312,9 +314,10 @@ const ThorStorage = (() => {
           const old = await get(tables[name], record.id);
           if (old) {
             const { scope, ...existing } = old;
-            const { slot, ...withoutSlot } = record;
-            const sameDetachedSession = name === "sessions" && slot && !existing.slot && equivalent(existing, withoutSlot);
-            if (!sameDetachedSession && !equivalent(existing, record)) {
+            const sameRecord = name === "sessions"
+              ? equivalent(workoutContent(existing), workoutContent(record, !existing.slot))
+              : equivalent(existing, record);
+            if (!sameRecord) {
               throw conflict("Backup contains an ID with different saved data. Restore it in an empty browser profile to review both copies.");
             }
             continue;
@@ -328,7 +331,15 @@ const ThorStorage = (() => {
           }
         }
       }
+      await cloud.captureCoaching(tables, records.coaching ?? []);
     }
+  }
+
+  function workoutContent(record, detached = false) {
+    // Cloud hydration rebuilds local revisions and can deliver sets in a different order.
+    const { revision, updatedAt, rows, slot, ...content } = record;
+    return { ...content, ...(slot && !detached ? { slot } : {}),
+      rows: [...rows].sort((a, b) => a.group - b.group || a.set - b.set) };
   }
 
   function countOccurrences(identities) {

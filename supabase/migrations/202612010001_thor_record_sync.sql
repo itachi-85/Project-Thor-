@@ -12,11 +12,12 @@ CREATE TABLE thor_private.watermarks (
 CREATE TABLE thor_private.records (
   owner_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   scope text NOT NULL CHECK (scope IN ('thor-app-v1', 'thor-phase1-v1')),
-  kind text NOT NULL CHECK (kind IN ('workout', 'set', 'entry', 'preference')),
+  kind text NOT NULL CHECK (kind IN ('workout', 'set', 'entry', 'preference', 'coaching')),
   record_id text NOT NULL CHECK (char_length(record_id) BETWEEN 1 AND 160),
   revision bigint NOT NULL CHECK (revision > 0),
   cursor bigint NOT NULL CHECK (cursor > 0),
-  payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object' AND octet_length(payload::text) <= 131072),
+  payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object' AND
+    octet_length(payload::text) <= CASE WHEN kind = 'coaching' THEN 4194304 ELSE 131072 END),
   PRIMARY KEY (owner_id, scope, kind, record_id)
 );
 CREATE INDEX thor_records_pull ON thor_private.records(owner_id, scope, cursor);
@@ -58,8 +59,12 @@ RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS $$
 DECLARE
   part jsonb;
   field text;
+  review jsonb;
+  week_start date;
+  effective text;
 BEGIN
-  IF jsonb_typeof(data) IS DISTINCT FROM 'object' OR octet_length(data::text) > 131072 THEN RETURN false; END IF;
+  IF jsonb_typeof(data) IS DISTINCT FROM 'object' OR
+    octet_length(data::text) > (CASE WHEN kind = 'coaching' THEN 4194304 ELSE 131072 END) THEN RETURN false; END IF;
   IF kind <> 'set' AND (data->>'id' IS DISTINCT FROM record_id OR record_id !~ '^[a-z0-9-]{1,120}$') THEN
     RETURN false;
   END IF;
@@ -118,6 +123,40 @@ BEGIN
       RETURN coalesce(CASE WHEN record_id = 'start' THEN (data->>'value') ~ '^\d{4}-\d{2}-\d{2}$' AND
         (data->>'value')::date::text = data->>'value'
         ELSE record_id IN ('cal','p','c','f','weight','waist','neck') AND jsonb_typeof(data->'value') = 'number' END, false);
+    WHEN 'coaching' THEN
+      IF jsonb_typeof(data->'records') IS DISTINCT FROM 'array' THEN RETURN false; END IF;
+      IF record_id = 'profile' THEN
+        RETURN coalesce(jsonb_array_length(data->'records') = 1 AND data#>>'{records,0,id}' = 'profile' AND
+          jsonb_typeof(data#>'{records,0,value,confirmedAt}') = 'string', false);
+      END IF;
+      IF record_id !~ '^review-\d{4}-\d{2}-\d{2}$' OR
+        (SELECT count(DISTINCT value->>'id') FROM jsonb_array_elements(data->'records')) <> jsonb_array_length(data->'records')
+        THEN RETURN false; END IF;
+      week_start := substring(record_id FROM 8)::date;
+      effective := (week_start + 7)::text;
+      SELECT value INTO review FROM jsonb_array_elements(data->'records') WHERE value->>'id' = record_id;
+      IF NOT coalesce(review->>'weekStart' = week_start::text AND
+        review#>>'{targetPeriod,startDate}' = effective AND review#>>'{targetPeriod,endDateExclusive}' = (week_start + 14)::text AND
+        review->>'state' IN ('pending','approved','rejected','rolled-back') AND
+        jsonb_typeof(review->'reviewedAt') = 'string' AND
+        (review#>>'{basis,packetId}') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' AND
+        (review#>>'{basis,subjectRef}') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' AND
+        jsonb_typeof(review->'evidence') = 'array', false) THEN RETURN false; END IF;
+      FOR part IN SELECT value FROM jsonb_array_elements(data->'records') WHERE value->>'id' <> record_id LOOP
+        IF part->>'id' = 'schedule-' || effective THEN
+          IF NOT (part ? 'proposalId') OR (part->>'proposalId' IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(data->'records') proposal
+              WHERE proposal->>'id' = part->>'proposalId' AND proposal->>'state' = 'approved' AND proposal ? 'proposal'
+          )) THEN RETURN false; END IF;
+        ELSIF NOT coalesce((part->>'id') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' AND
+          part#>>'{proposal,proposalId}' = part->>'id' AND part#>>'{proposal,period,startDate}' = effective AND
+          part->>'weekStart' = week_start::text AND part->>'state' IN ('approved','rejected','rolled-back') AND
+          jsonb_typeof(part->'reason') = 'string' AND jsonb_typeof(part->'reviewedAt') = 'string' AND
+          (jsonb_typeof(part->'version') = 'null' OR jsonb_typeof(part->'version') = 'number' AND
+            (part->>'version') ~ '^[1-9][0-9]{0,14}$'), false) THEN RETURN false;
+        END IF;
+      END LOOP;
+      RETURN true;
     ELSE RETURN false;
   END CASE;
 EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN
@@ -148,7 +187,7 @@ DECLARE
 BEGIN
   IF caller IS NULL THEN RAISE EXCEPTION 'Authentication required' USING ERRCODE = '42501'; END IF;
   IF jsonb_typeof(p_mutations) IS DISTINCT FROM 'array' OR jsonb_array_length(p_mutations) NOT BETWEEN 1 AND 32
-     OR octet_length(p_mutations::text) > 1048576 THEN
+     OR octet_length(p_mutations::text) > 4194304 THEN
     RAISE EXCEPTION 'Invalid batch' USING ERRCODE = '22023';
   END IF;
   INSERT INTO thor_private.watermarks(owner_id) VALUES (caller) ON CONFLICT DO NOTHING;
@@ -160,7 +199,7 @@ BEGIN
     record_key := mutation->>'id';
     body := mutation->'payload';
     IF NOT coalesce(change_scope IN ('thor-app-v1','thor-phase1-v1') AND
-      kind_name IN ('workout','set','entry','preference') AND char_length(record_key) BETWEEN 1 AND 160 AND
+      kind_name IN ('workout','set','entry','preference','coaching') AND char_length(record_key) BETWEEN 1 AND 160 AND
       (mutation->>'opId') ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' AND
       (mutation->>'baseRevision') ~ '^[0-9]{1,15}$', false) THEN
       RAISE EXCEPTION 'Invalid mutation envelope' USING ERRCODE = '22023';
@@ -188,6 +227,14 @@ BEGIN
       reason := 'invalid';
     ELSIF coalesce(saved.revision, 0) <> base_revision THEN
       reason := 'revision';
+    ELSIF kind_name = 'coaching' AND saved.revision IS NOT NULL THEN
+      IF EXISTS (
+        SELECT 1 FROM jsonb_array_elements(saved.payload->'records') previous
+          WHERE previous ? 'proposal' AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(body->'records') incoming
+              WHERE incoming->>'id' = previous->>'id' AND incoming->'proposal' = previous->'proposal'
+          )
+      ) THEN reason := 'identity'; END IF;
     ELSIF kind_name = 'workout' THEN
       IF saved.revision IS NOT NULL AND (
         saved.payload->'plan' IS DISTINCT FROM body->'plan' OR
@@ -237,7 +284,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.thor_sync_pull_v1(p_scope text, p_after bigint DEFAULT 0)
+CREATE FUNCTION thor_private.pull_records(p_scope text, p_after bigint, include_coaching boolean)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   caller uuid := auth.uid();
@@ -247,15 +294,33 @@ BEGIN
     RAISE EXCEPTION 'Invalid scope or cursor' USING ERRCODE = '22023';
   END IF;
   RETURN (SELECT coalesce(jsonb_agg(thor_private.record_json(r) ORDER BY r.cursor), '[]'::jsonb)
-    FROM (SELECT * FROM thor_private.records WHERE owner_id = caller AND scope = p_scope AND cursor > p_after
-      ORDER BY cursor LIMIT 100) r);
+    FROM (
+      SELECT owner_id, scope, kind, record_id, revision, cursor, payload FROM (
+        SELECT r.*, sum(octet_length(payload::text)) OVER (ORDER BY cursor) AS bytes,
+          row_number() OVER (ORDER BY cursor) AS position
+        FROM (SELECT * FROM thor_private.records WHERE owner_id = caller AND scope = p_scope AND cursor > p_after
+          AND (include_coaching OR kind <> 'coaching') ORDER BY cursor LIMIT 100) r
+      ) page WHERE NOT include_coaching OR bytes <= 4194304 OR position = 1
+    ) r);
 END;
+$$;
+
+CREATE FUNCTION public.thor_sync_pull_v1(p_scope text, p_after bigint DEFAULT 0)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT thor_private.pull_records(p_scope, p_after, false)
+$$;
+
+CREATE FUNCTION public.thor_sync_pull_v2(p_scope text, p_after bigint DEFAULT 0)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT thor_private.pull_records(p_scope, p_after, true)
 $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA thor_private FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.thor_sync_push_v1(jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.thor_sync_pull_v1(text, bigint) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.thor_sync_pull_v2(text, bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.thor_sync_push_v1(jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.thor_sync_pull_v1(text, bigint) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.thor_sync_pull_v2(text, bigint) TO authenticated;
 
 COMMIT;

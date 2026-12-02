@@ -37,8 +37,8 @@ function push(owner, mutations) {
   return asOwner(owner, async tx => (await tx.query("SELECT public.thor_sync_push_v1($1::jsonb) AS result",
     [JSON.stringify(mutations)])).rows[0].result);
 }
-function pull(owner, profile = scope, after = 0) {
-  return asOwner(owner, async tx => (await tx.query("SELECT public.thor_sync_pull_v1($1, $2) AS result",
+function pull(owner, profile = scope, after = 0, coaching = false) {
+  return asOwner(owner, async tx => (await tx.query(`SELECT public.thor_sync_pull_${coaching ? "v2" : "v1"}($1, $2) AS result`,
     [profile, after])).rows[0].result);
 }
 
@@ -99,6 +99,28 @@ async function runSqlTests() {
   await assert.rejects(() => asOwner(ownerA, tx => tx.query("SELECT * FROM thor_private.receipts")), /permission denied/);
   await assert.rejects(() => asOwner(ownerA, tx => tx.query("UPDATE thor_private.records SET revision=9")), /permission denied/);
   console.log("PASS SQL owner partition, unauthenticated RPC denial and no direct table access");
+
+  const id = "review-2026-11-23";
+  const proposalId = "9fca1300-c15e-4e7a-8011-0ccde21e431f";
+  const review = { id, weekStart: "2026-11-23", state: "approved", reviewedAt: "2026-11-30",
+    targetPeriod: { startDate: "2026-11-30", endDateExclusive: "2026-12-07" },
+    basis: { packetId: randomUUID(), subjectRef: randomUUID() }, evidence: [] };
+  const decision = { id: proposalId, weekStart: review.weekStart, state: "approved", reviewedAt: review.reviewedAt,
+    reason: "Synthetic approval", version: 1, proposal: { proposalId, period: { startDate: "2026-11-30" } } };
+  const schedule = { id: "schedule-2026-11-30", proposalId };
+  const week = { id, records: [review, decision, schedule] };
+  const write = mutation("coaching", id, week);
+  const written = await push(ownerA, [write]);
+  assert.equal(written[0].status, "applied");
+  assert.deepEqual((await pull(ownerA, scope, 0, true)).find(row => row.id === id).payload, week);
+  assert.equal((await pull(ownerA)).some(row => row.id === id), false);
+  assert.deepEqual(await pull(ownerB, scope, 0, true), []);
+  await assert.rejects(() => pull(null, scope, 0, true), /permission denied/);
+  assert.deepEqual(await push(ownerA, [write]), written);
+  assert.equal((await push(ownerA, [mutation("coaching", id, { id, records: [review, schedule] }, 1)]))[0].reason, "invalid");
+  assert.equal((await push(ownerA, [mutation("coaching", id, { id, records: [review] }, 1)]))[0].reason, "identity");
+  assert.equal((await push(ownerA, [mutation("coaching", id, week)]))[0].reason, "revision");
+  console.log("PASS SQL atomic weekly coaching, stale and immutable history protection, reader compatibility and owner isolation");
 }
 
 async function runFixture() {
@@ -181,8 +203,8 @@ async function runFixture() {
           }
           return reply(200, results);
         }
-        if (uri.pathname === "/rest/v1/rpc/thor_sync_pull_v1") {
-          return reply(200, await pull(owner, body.p_scope, body.p_after));
+        if (["/rest/v1/rpc/thor_sync_pull_v1", "/rest/v1/rpc/thor_sync_pull_v2"].includes(uri.pathname)) {
+          return reply(200, await pull(owner, body.p_scope, body.p_after, uri.pathname.endsWith("_v2")));
         }
         reply(404, {});
       } else {

@@ -74,6 +74,7 @@ const ThorCoach = (() => {
       data.validate(value, contract.properties.profile, contract, "Coaching profile");
       await store.coach({ kind: "profile", expected: pick(records(), "profile")?.value.confirmedAt ?? null,
         record: { id: "profile", value } });
+      ThorLocal.coachingSaved();
       setStatus("Coaching profile confirmed.");
     });
   }
@@ -103,6 +104,7 @@ const ThorCoach = (() => {
       const [contract] = await data.contracts();
       data.validate(packet, contract);
       await store.coach({ kind: "complete", week: chosen, previousPacketId: prior?.basis.packetId ?? null, record: pending });
+      ThorLocal.coachingSaved();
       download(JSON.stringify(packet, null, 2), "thor-coaching-" + chosen + ".json", "application/json");
       preview = null;
       setStatus("Review pending. Share your downloaded file with ChatGPT.");
@@ -145,6 +147,7 @@ const ThorCoach = (() => {
     void execute(async () => {
       await store.coach({ kind, ...authored, catalog: known(), today: today(),
         reason: entered || "Athlete approved the reviewed prescription.", at: at() });
+      ThorLocal.coachingSaved();
       preview = null;
       setStatus(kind === "approve" ? "Prescription approved for the effective dates." : "Prescription rejected. Your schedule is unchanged.");
     });
@@ -156,6 +159,7 @@ const ThorCoach = (() => {
     if (!reason || !confirm("Roll back this week’s prescription? Existing workout snapshots keep their original plan.")) return;
     void execute(async () => {
       await store.coach({ kind: "rollback", proposalId, reason, at: at() });
+      ThorLocal.coachingSaved();
       preview = null;
       setStatus("Prescription rolled back. Saved workouts and the decision history were retained.");
     });
@@ -282,7 +286,10 @@ const ThorCoach = (() => {
 
   async function validateBackup(records) {
     if (!records?.length) return;
-    const [exchange, proposal] = await data.contracts();
+    validateBackupRecords(records, await data.contracts());
+  }
+
+  function validateBackupRecords(records, [exchange, proposal]) {
     const byId = new Map(records.map(record => [record.id, record]));
     for (const record of records) {
       assertBackupRecord(record);
@@ -318,5 +325,5 @@ const ThorCoach = (() => {
   }
 
   return { mount, update, lock, panel, training, recommendations, periodChanged, privacyChanged, saveProfile,
-    complete, importProposal, decide, rollback, targetLabel, validateBackup, assertBackupRecord };
+    complete, importProposal, decide, rollback, targetLabel, validateBackup, validateBackupRecords, assertBackupRecord };
 })();

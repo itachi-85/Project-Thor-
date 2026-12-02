@@ -296,6 +296,17 @@ const ThorCoachingData = (() => {
       ...["measurements", "nutrition", "cardio", "checkins", "coachingHistory"].flatMap(name => packet[name].map(item => item.id))] };
   }
 
-  return { contracts, validate, validateProposal, apply, training, missing, catalog, makePacket, reviewFor,
+  function syncKey(record) {
+    if (record.id === "profile") return record.id;
+    if (record.id.startsWith("schedule-")) return "review-" + offset(record.id.slice(9), -7);
+    return "review-" + record.weekStart;
+  }
+
+  function syncRecord(id, records) {
+    return { id, records: records.filter(record => syncKey(record) === id)
+      .map(({ scope, ...record }) => record).sort((a, b) => (a.id > b.id) - (a.id < b.id)) };
+  }
+
+  return { contracts, validate, validateProposal, apply, training, missing, catalog, makePacket, reviewFor, syncKey, syncRecord,
     pick, schedule, active, monday, day, offset, period, must, optionalNumber };
 })();

@@ -4,10 +4,11 @@
 // version are committed by the same IndexedDB transaction.
 const ThorSyncStorage = (() => {
   const profiles = ["thor-app-v1", "thor-phase1-v1"];
-  const priorities = { workout: 0, preference: 1, entry: 2, set: 3 };
+  const priorities = { workout: 0, preference: 1, entry: 2, set: 3, coaching: 4 };
   const localStores = ["sessions", "entries", "preferences"];
   const key = (type, id) => type + ":" + id;
   const position = (sessionId, row) => sessionId + "/" + row.group + "/" + row.set;
+  const coachingLimit = 3500000;
 
   function payloads(name, record, rows = record.rows) {
     const { scope, ...value } = record;
@@ -22,7 +23,7 @@ const ThorSyncStorage = (() => {
   }
 
   function create(scope, { transact, request, equivalent, assert, validateSession, validateEntry, validatePreference }) {
-    const txStores = [...localStores, "cloud", "cloudMeta"];
+    const txStores = [...localStores, "coaching", "cloud", "cloudMeta"];
     const account = tables => request(tables.cloudMeta.get("account"));
     const get = (store, recordKey) => request(store.get([scope, recordKey]));
     const put = (store, value) => request(store.put({ ...value, scope }));
@@ -48,9 +49,49 @@ const ThorSyncStorage = (() => {
       await saveState(tables.cloud, state, profile);
     }
 
+    async function queueCoaching(tables, profile, changes) {
+      const { syncKey, syncRecord } = ThorCoachingData;
+      const records = await list(tables.coaching, profile);
+      for (const id of new Set((changes ?? records).map(syncKey))) {
+        await queue(tables, { type: "coaching", id, payload: syncRecord(id, records) }, profile);
+      }
+    }
+
+    async function projectCoaching(tables, id, payload) {
+      const { syncKey, offset } = ThorCoachingData;
+      const records = payload.records;
+      assert(payload.id === id && Array.isArray(records) && records.length &&
+        new Set(records.map(record => record.id)).size === records.length, "Invalid cloud coaching record.");
+      const review = records.find(record => record.id === id);
+      assert(review && (id === "profile" ? records.length === 1 : id.startsWith("review-")) &&
+        (id === "profile" || review.targetPeriod?.startDate === offset(review.weekStart, 7) &&
+          review.targetPeriod?.endDateExclusive === offset(review.weekStart, 14)), "Invalid cloud coaching week.");
+      for (const record of records) {
+        ThorCoach.assertBackupRecord(record);
+        assert(syncKey(record) === id, "Coaching record belongs to a different week.");
+        const old = await get(tables.coaching, record.id);
+        assert(!old || syncKey(old) === id, "Coaching record ID is already used by another week.");
+        if (record.proposal) assert(record.proposal.period.startDate === review.targetPeriod.startDate,
+          "Prescription belongs to a different week.");
+        if (record.id.startsWith("schedule-") && record.proposalId) {
+          assert(records.some(other => other.id === record.proposalId && other.state === "approved" && other.proposal),
+            "The cloud schedule references a missing or inactive prescription.");
+        }
+      }
+      if (id !== "profile") {
+        const scheduleId = "schedule-" + review.targetPeriod.startDate;
+        if (!records.some(record => record.id === scheduleId)) {
+          await request(tables.coaching.delete([scope, scheduleId]));
+        }
+      }
+      for (const record of records) await put(tables.coaching, record);
+      return true;
+    }
+
     async function project(tables, record) {
       const { type, id, payload } = record;
       assert(Object.hasOwn(priorities, type) && payload && typeof payload === "object", "Invalid cloud record.");
+      if (type === "coaching") return projectCoaching(tables, id, payload);
       if (type === "entry" || type === "preference") {
         assert(payload.id === id && /^[a-z0-9-]{1,120}$/.test(id), "Invalid cloud record ID.");
         (type === "entry" ? validateEntry : validatePreference)(payload);
@@ -106,6 +147,17 @@ const ThorSyncStorage = (() => {
         for (const change of payloads(name, record, rows)) await queue(tables, change, scope);
       },
 
+      captureCoaching: async (tables, changes) => {
+        if (changes.length && (await account(tables))?.coaching) await queueCoaching(tables, scope, changes);
+      },
+
+      requireCoachingReady: async tables => {
+        if ((await account(tables))?.coaching) {
+          const cursor = await request(tables.cloudMeta.get("cursor:" + scope));
+          assert(cursor?.coachingReady, "Finish the initial coaching download before changing coaching records.");
+        }
+      },
+
       binding: () => transact(["cloudMeta"], "readonly", account),
 
       bind: (session, endpoint, claim) => transact(txStores, "readwrite", async tables => {
@@ -126,7 +178,20 @@ const ThorSyncStorage = (() => {
             for (const change of payloads(name, record)) await queue(tables, change, profile);
           }
         }
-        await request(tables.cloudMeta.put({ id: "account", owner: session.owner, endpoint, session, locked: false }));
+        await request(tables.cloudMeta.put({ id: "account", owner: session.owner, endpoint, session, locked: false,
+          coaching: previous?.coaching === true }));
+      }),
+
+      enableCoaching: owner => transact(txStores, "readwrite", async tables => {
+        await authorized(tables, owner);
+        const binding = await account(tables);
+        if (binding.coaching) return;
+        for (const profile of profiles) {
+          await queueCoaching(tables, profile);
+          // Replay from the beginning so coaching updates before the old cursor are included.
+          await request(tables.cloudMeta.delete("cursor:" + profile));
+        }
+        await request(tables.cloudMeta.put({ ...binding, coaching: true }));
       }),
 
       refreshToken: (previous, session) => transact(["cloudMeta"], "readwrite", async tables => {
@@ -154,7 +219,7 @@ const ThorSyncStorage = (() => {
 
       batch: owner => transact(["cloud", "cloudMeta"], "readwrite", async tables => {
         await authorized(tables, owner);
-        const range = IDBKeyRange.bound([scope, 1, 0], [scope, 1, 3]);
+        const range = IDBKeyRange.bound([scope, 1, 0], [scope, 1, priorities.coaching]);
         const states = await request(tables.cloud.index("work").getAll(range));
         const result = [];
         let bytes = 0;
@@ -167,12 +232,12 @@ const ThorSyncStorage = (() => {
           const operation = state.flight || { opId: crypto.randomUUID(), scope, type: state.type, id: state.id,
             baseRevision: state.remote?.revision ?? 0, payload: state.desired };
           const size = new TextEncoder().encode(JSON.stringify(operation)).length;
-          if (!state.flight && size > 120000) {
+          if (!state.flight && size > (state.type === "coaching" ? coachingLimit : 120000)) {
             state.conflict = "invalid";
             await saveState(tables.cloud, state);
             continue;
           }
-          if (bytes + size > 800000) break;
+          if (result.length && bytes + size > 800000) break;
           if (!state.flight) {
             state.flight = operation;
             await saveState(tables.cloud, state);
@@ -211,36 +276,59 @@ const ThorSyncStorage = (() => {
         }
       }),
 
-      receive: (owner, records) => transact(txStores, "readwrite", async tables => {
-        await authorized(tables, owner);
-        const cursorId = "cursor:" + scope;
-        const stored = await request(tables.cloudMeta.get(cursorId));
-        let cursor = stored?.value ?? 0;
-        for (const record of records) {
-          assert(Number.isSafeInteger(record.cursor) && Number.isSafeInteger(record.revision) && record.revision > 0,
-            "Invalid cloud cursor or revision.");
-          if (record.cursor <= cursor) continue;
-          cursor = record.cursor;
-          const recordKey = key(record.type, record.id);
-          const state = await get(tables.cloud, recordKey) || { key: recordKey, type: record.type, id: record.id };
-          if ((state.remote?.revision ?? 0) >= record.revision) continue;
-          state.remote = record;
-          if (state.desired) {
-            if (!state.flight && equivalent(state.desired, record.payload)) {
-              delete state.desired;
-              delete state.conflict;
-            } else if (!state.flight || !equivalent(state.flight.payload, record.payload)) {
-              // If a request is in flight, replay it first to retrieve the durable receipt.
-              if (!state.flight) state.conflict = "revision";
-            }
+      async receive(owner, records, includeCoaching = false) {
+        const weeks = records.filter(record => record.type === "coaching");
+        const invalid = new Set();
+        if (weeks.length) {
+          const contracts = await ThorCoachingData.contracts();
+          for (const record of weeks) {
+            try {
+              assert(Array.isArray(record.payload?.records) && record.payload.records.length, "Invalid cloud coaching record.");
+              ThorCoach.validateBackupRecords(record.payload.records, contracts);
+            } catch { invalid.add(record); }
           }
-          if (!state.desired) state.deferred = !await project(tables, record);
-          await saveState(tables.cloud, state);
         }
-        if (records.length || stored?.deferred) await replayDeferred(tables);
-        const deferred = await request(tables.cloud.index("deferred").count([scope, 1]));
-        await request(tables.cloudMeta.put({ id: cursorId, value: cursor, deferred }));
-      }),
+        return transact(txStores, "readwrite", async tables => {
+          await authorized(tables, owner);
+          // An older pull can finish after another tab has enabled coaching and reset the cursor.
+          if (includeCoaching !== !!(await account(tables)).coaching) return;
+          const cursorId = "cursor:" + scope;
+          const stored = await request(tables.cloudMeta.get(cursorId));
+          let cursor = stored?.value ?? 0;
+          for (const record of records) {
+            assert(Number.isSafeInteger(record.cursor) && Number.isSafeInteger(record.revision) && record.revision > 0,
+              "Invalid cloud cursor or revision.");
+            if (record.cursor <= cursor) continue;
+            cursor = record.cursor;
+            const recordKey = key(record.type, record.id);
+            const state = await get(tables.cloud, recordKey) || { key: recordKey, type: record.type, id: record.id };
+            if ((state.remote?.revision ?? 0) >= record.revision) continue;
+            state.remote = record;
+            if (invalid.has(record)) {
+              state.conflict = "invalid";
+              delete state.deferred;
+              await saveState(tables.cloud, state);
+              continue;
+            }
+            if (state.conflict === "invalid" && !state.desired) delete state.conflict;
+            if (state.desired) {
+              if (!state.flight && equivalent(state.desired, record.payload)) {
+                delete state.desired;
+                delete state.conflict;
+              } else if (!state.flight || !equivalent(state.flight.payload, record.payload)) {
+                // If a request is in flight, replay it first to retrieve the durable receipt.
+                if (!state.flight) state.conflict = "revision";
+              }
+            }
+            if (!state.desired) state.deferred = !await project(tables, record);
+            await saveState(tables.cloud, state);
+          }
+          if (records.length || stored?.deferred) await replayDeferred(tables);
+          const deferred = await request(tables.cloud.index("deferred").count([scope, 1]));
+          await request(tables.cloudMeta.put({ id: cursorId, value: cursor, deferred,
+            coachingReady: includeCoaching && (stored?.coachingReady || records.length === 0) }));
+        });
+      },
 
       resolve: (owner, recordKey, choice, reviewed) => transact([...txStores, "recovery"], "readwrite", async tables => {
         await authorized(tables, owner);
@@ -248,7 +336,19 @@ const ThorSyncStorage = (() => {
         assert(state?.conflict && !state.flight && state.remote?.revision === reviewed.revision && equivalent(state.desired, reviewed.local) &&
           equivalent(state.remote?.payload ?? state.related, reviewed.cloud) && state.conflict === reviewed.reason,
         "Conflict changed. Review its latest versions before resolving.");
-        if (choice === "remote") {
+        if (state.type === "coaching" && state.conflict === "revision" && state.remote && ["local", "remote"].includes(choice)) {
+          const device = state.desired;
+          const remote = state.remote.payload;
+          const selected = choice === "local" ? device : remote;
+          const other = choice === "local" ? remote : device;
+          const ids = new Set(selected.records.map(record => record.id));
+          const retained = other.records.filter(record => record.proposal && !ids.has(record.id));
+          const merged = ThorCoachingData.syncRecord(state.id, [...selected.records, ...retained]);
+          await project(tables, { ...state.remote, payload: merged });
+          await retainVersion(tables, recordKey, other, "Other coaching version retained after conflict review.");
+          if (equivalent(merged, remote)) delete state.desired;
+          else state.desired = merged;
+        } else if (choice === "remote") {
           assert(state.conflict === "revision" && state.remote, "No cloud version can be applied to this record.");
           assert(await project(tables, state.remote), "The cloud record’s parent or slot is unavailable.");
           await retainVersion(tables, recordKey, state.desired, "Previous local version retained after choosing the cloud version.");
