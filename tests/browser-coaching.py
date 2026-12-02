@@ -34,6 +34,33 @@ def schema(name, document):
     Draft202012Validator(contract, format_checker=FormatChecker()).validate(document)
 
 
+def assert_agreement(page, proposal, schema, ticket, catalog):
+    both, empty, rpe_only, neither, extra = (copy.deepcopy(proposal) for _ in range(5))
+    both["sessions"][0]["exercises"][0]["sets"][0]["targetRpe"] = 8
+    empty["sessions"][0]["exercises"] = []
+    rpe_only["sessions"][0]["exercises"][0]["sets"][0].update(targetRpe=8, targetRir=None)
+    neither["sessions"][0]["exercises"][0]["sets"][0]["targetRir"] = None
+    extra["sessions"][0]["exercises"][0]["sets"][0]["unexpected"] = True
+
+    for label, document, expected in [
+        ("RIR with recovery guidance", proposal, [True, True]),
+        ("RPE only", rpe_only, [True, True]),
+        ("Neither effort target", neither, [True, True]),
+        ("Both effort targets", both, [False, False]),
+        ("Explicit empty session", empty, [False, False]),
+        ("Unknown set field", extra, [False, True]),
+    ]:
+        published = schema.is_valid(document)
+        browser_schema, semantic = page.evaluate("""async ([document, ticket, catalog]) => {
+            const [, schema] = await ThorCoachingData.contracts();
+            const fits = action => { try { action(); return true; } catch { return false; } };
+            return [fits(() => ThorCoachingData.validate(document, schema)),
+                    fits(() => ThorCoachingData.validateProposal(document, ticket, catalog, date()))];
+        }""", [document, ticket, catalog])
+        assert [published, semantic] == expected and browser_schema == published, label
+        print(f"PASS contract {label}: schema={published}, browser schema={browser_schema}, semantic={semantic}", flush=True)
+
+
 def exact_workout(page, when):
     return next(item for item in snapshot(page)["sessions"] if item["date"] == when)
 
@@ -166,6 +193,10 @@ def test():
         exercise = packet["workouts"][0]["exercises"][0]["exerciseId"]
         proposed = proposal_for(packet, exercise, before["rows"][0]["id"])
         schema("prescription-proposal-v1", proposed)
+        contract = json.loads((ROOT / "coaching/prescription-proposal-v1.schema.json").read_text())
+        validator = Draft202012Validator(contract, format_checker=FormatChecker())
+        ticket = next(item for item in snapshot(page)["coaching"] if item.get("state") == "pending")
+        assert_agreement(page, proposed, validator, ticket, page.evaluate("ThorCoachingData.catalog(EX, [])"))
         bad = {**proposed, "schemaVersion":"2.0.0"}
         file_input(page, bad)
         coaching_status(page, "schema")
@@ -187,6 +218,7 @@ def test():
         rejected = {**proposed, "proposalId":"9fca1300-c15e-4e7a-8011-0ccde21e431e"}
         file_input(page, rejected)
         page.get_by_role("heading", name="Preview prescription").wait_for()
+        assert proposed["cardio"]["guidance"] in page.locator("h3").filter(has_text="Cardio").locator("+ p").text_content()
         assert page.get_by_role("heading", name="Existing", include_hidden=True).count() == 7
         page.get_by_label("Review reason").fill("Synthetic rejection for fixture coverage.")
         page.get_by_role("button", name="Reject prescription").click()

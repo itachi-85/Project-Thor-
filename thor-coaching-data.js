@@ -46,23 +46,25 @@ const ThorCoachingData = (() => {
     const fail = () => { throw new Error(path + " does not match the supported coaching schema."); };
     if (shape.$ref) return validate(value, root.$defs[shape.$ref.split("/").at(-1)], root, path);
     if (shape.anyOf) {
-      for (const option of shape.anyOf) {
-        try { validate(value, option, root, path); return; } catch { /* Try the next supported shape. */ }
-      }
-      fail();
+      const matches = shape.anyOf.some(option => {
+        try { validate(value, option, root, path); return true; }
+        catch { return false; }
+      });
+      if (!matches) fail();
     }
     if (Object.hasOwn(shape, "const") && value !== shape.const || shape.enum && !shape.enum.includes(value)) fail();
     switch (shape.type) {
       case "object":
         if (value === null || typeof value !== "object" || Array.isArray(value)) fail();
-        if (shape.required.some(key => !Object.hasOwn(value, key))) fail();
+        if (shape.required?.some(key => !Object.hasOwn(value, key))) fail();
         for (const key of Object.keys(value)) {
-          if (!Object.hasOwn(shape.properties, key)) fail();
-          validate(value[key], shape.properties[key], root, path + "." + key);
+          if (shape.properties && Object.hasOwn(shape.properties, key)) {
+            validate(value[key], shape.properties[key], root, path + "." + key);
+          } else if (shape.additionalProperties === false) fail();
         }
         break;
       case "array":
-        if (!Array.isArray(value) || value.length > shape.maxItems) fail();
+        if (!Array.isArray(value) || value.length < (shape.minItems ?? 0) || value.length > shape.maxItems) fail();
         value.forEach((item, index) => validate(item, shape.items, root, path + "[" + index + "]"));
         break;
       case "string":
