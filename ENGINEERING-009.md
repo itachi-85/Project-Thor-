@@ -23,7 +23,7 @@ Candidate branch `engineering/009-release-candidate` starts at the approved Assi
 | Existing cloud browser fixture | 8 passed |
 | PostgreSQL fixture and native PostgreSQL | SQL validation, exact replay, stale-write rejection, owner isolation, immutable coaching proposals and native concurrent writes passed |
 | Exact ChatGPT Revision 2 | Validated and retested using attachment SHA-256 `2c4a2254498681b9278a58b7d94a58ca6ed48ae9b42cf455adfb265fce0c0dd2`. Preview, explicit synthetic approval, duplicate rejection, subsequent export and rollback passed. |
-| Cross-device release scenarios | Tested opt-in, pending review hydration, concurrent weekly approval with unrelated profile updates, cloud-hydrated backup import, JSON and cloud recovery after browser-data deletion, cross-account isolation, and cross-device rollback. |
+| Cross-device release scenarios | Passed opt-in, pending review hydration, concurrent weekly approval with an independent profile update, cloud-hydrated backup import, JSON and cloud recovery after browser-data deletion, cross-account isolation, and cross-device rollback. |
 | WebKit and iPhone | Playwright WebKit executable absent. Physical iPhone testing remains pending. |
 
 The cloud suite uses loopback Auth and API handlers backed by PostgreSQL/PGlite. Hosted Supabase authentication, browser CORS, service limits and operating behavior still need staging validation. The manual recovery test used disposable browser state. All existing historical performance in the fixture was checked by workout ID, captured plan and individual set values.
@@ -50,6 +50,7 @@ python3 tests/browser-release-continuity.py /path/to/revision2.json /path/to/syn
 3. Use **Phase 1** on the forwarded URL. On the first browser, link the first synthetic account, enable coaching backup, and wait for **Cloud backup confirmed**. Use the second account to check isolation. Give engineering the candidate SHA and pass/fail results before authorizing any release.
 
 ```bash
+set -e
 stage_dir=$(mktemp -d)
 git archive HEAD index.html phase1.html thor-*.js coaching/*.schema.json | tar -x -C "$stage_dir"
 read -r -p 'Staging Supabase HTTPS project URL: ' stage_url

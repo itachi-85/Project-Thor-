@@ -141,7 +141,8 @@ def test(proposal_path, backup_path):
                         {"preferences": "Synthetic profile update while a week conflict is held."})
         coach.coaching_status(b, "Coaching profile confirmed")
         cloud.sync_now(b)
-        cloud.cloud_status(b, "0 pending uploads. 1 cloud conflicts")
+        cloud.cloud_status(b, "0 pending uploads.")
+        cloud.cloud_status(b, "1 cloud conflicts")
         confirm_sync(a)
         assert ledger(a)["profile"]["value"]["preferences"] == "Synthetic profile update while a week conflict is held."
         cloud.nav(b, "settings")
@@ -152,7 +153,7 @@ def test(proposal_path, backup_path):
         assert ledger(b)[proposal_id]["proposal"] == exact and training(b) == proposal_id
         confirm_sync(a)
         assert ledger(a) == ledger(b) and ledger(a)[SCHEDULE]["proposalId"] == proposal_id
-        print("PASS Competing offline approvals raise a weekly conflict. The reviewed choice controls the schedule and both decisions replicate, including the exact Revision 2.", flush=True)
+        print("PASS Competing offline approvals hold one week while a profile update syncs. The reviewed schedule and both decisions replicate, including exact Revision 2.", flush=True)
 
         exported = exported_backup(a)
         original = cloud.snapshot(b)
@@ -188,7 +189,7 @@ def test(proposal_path, backup_path):
         assert ledger(b) == ledger(a) and training(b) == proposal_id
         assert workout_content(cloud.snapshot(b)) == workout_content(original)
         assert cloud.snapshot(b)["entries"] == original["entries"]
-        print("PASS After clearing browser data, cloud recovery restores profile, active schedule, complete decisions, nutrition, physique entries, and historical workouts with actual sets.", flush=True)
+        print("PASS After clearing browser data, both JSON and cloud recovery restore the profile, active schedule, decisions, nutrition, physique entries and exact historical sets.", flush=True)
 
         cloud.nav(a, "coach")
         active_card = a.locator("details").filter(has=a.get_by_role("button", name="Roll back prescription", include_hidden=True))
